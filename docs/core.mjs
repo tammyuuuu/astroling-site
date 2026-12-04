@@ -87,7 +87,11 @@ export function asset(s, w, channel, action, context) {
     context
   })
 }
-export function choose(s, benchmark = false) {
+export const roundSizes = [5, 10, 20, 30]
+export const roundSize = s => roundSizes.includes(s.roundSize) ? s.roundSize : 10
+export const isShadowingTurn = completed => (completed + 1) % 10 === 0
+
+export function choose(s, benchmark = false, shadowing = false) {
   const heard = new Set(s.events.map(e => e.id)),
     seenText = new Set([...(s.exposures || []), ...s.events.map(e => e.text)]),
     recent = s.events.filter(e => e.mode === '听力理解').slice(-3),
@@ -98,6 +102,24 @@ export function choose(s, benchmark = false) {
     i,
     id: m.id + '/' + i
   })))
+  if (shadowing) {
+    const understood = new Map()
+    const shadowed = new Map()
+    for (const event of s.events) {
+      if (event.mode === '听力理解' || event.mode === '陌生验证') understood.set(event.id, event)
+      if (event.mode === '跟读模仿') shadowed.set(event.id, event.time)
+    }
+    return pool.map(item => {
+      const {id, c} = item
+      const confirmation = understood.get(id)
+      const seconds = c.end - c.start
+      const characters = [...c.text.replace(/[\p{P}\p{S}\s]/gu, '')].length
+      const speed = characters / seconds
+      if (c.flagged || confirmation?.ok !== true || confirmation.text !== c.text ||
+          seconds < 1 || seconds > 8 || characters > 36 || speed < 2 || speed > 9) return null
+      return {item, last: shadowed.get(id) ?? 0, difficulty: characters / 18 + Math.abs(speed - 5) / 4}
+    }).filter(Boolean).sort((a, b) => a.last - b.last || a.difficulty - b.difficulty)[0]?.item
+  }
   const candidates = pool.filter(x => !x.c.flagged && (!benchmark || (!heard.has(x.id) && !seenText.has(x.c.text) && x.c.end - x.c.start <= 60)))
   // Count the number of different cues containing each lemma in the selected library.
   const frequency = new Map()

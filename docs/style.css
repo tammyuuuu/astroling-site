@@ -309,3 +309,15 @@ h1, h2 {
   width: 21px;
   height: 21px;
 }
+
+.round-progress {
+  margin-bottom: 14px;
+}
+
+.round-progress progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 6px;
+  accent-color: var(--action);
+}

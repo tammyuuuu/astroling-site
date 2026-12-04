@@ -4,7 +4,10 @@ import {
   parseSubs,
   clean,
   asset,
-  choose
+  choose,
+  roundSizes,
+  roundSize,
+  isShadowingTurn
 } from './core.mjs'
 const $ = s => document.querySelector(s),
   app = $('#app'),
@@ -78,21 +81,20 @@ async function save(next, media) {
 }
 let page = '首页',
   current, mode, selected = new Set(),
-  url, rec, stream, recordURL, epoch = 0
+  url, activeRound, epoch = 0
 const labels = ['首页', '训练', '素材', '资产'],
   paths = ['M3 10 12 3l9 7v11H3z M9 21v-8h6v8', 'M4 4h16v16H4z M10 8l6 4-6 4z', 'M2 6h8l2 3h10v11H2z', 'M3 4h8l1 2 1-2h8v15h-8l-1 2-1-2H3z']
 
 function cleanup() {
   epoch++;
-  if (rec?.state === 'recording') rec.stop();
-  stream?.getTracks().forEach(t => t.stop());
-  for (const u of [url, recordURL])
-    if (u) URL.revokeObjectURL(u);
-  url = recordURL = null
+  $('video')?.pause()
+  if (url) URL.revokeObjectURL(url)
+  url = null
 }
 
 function nav(p) {
   cleanup();
+  activeRound = null;
   page = p;
   current = null;
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.textContent === p));
@@ -243,32 +245,92 @@ function training() {
   on('start', async () => {
     const n = structuredClone(s);
     n.lock = $('#lock').value;
+    const stamp = epoch;
     await save(n);
-    await round()
+    if (stamp === epoch) await startRound()
   })
 }
+
+function startRound() {
+  activeRound = {
+    total: roundSize(s),
+    eventsAtStart: s.events.length,
+    ledgerAtStart: s.ledger.length,
+    scheduled: s.events.filter(e => e.roundQuestion === true).length,
+    completed: 0
+  }
+  return round()
+}
+
+function settleRound(verification = '已跳过验证') {
+  cleanup()
+  current = null
+  const {total, completed, eventsAtStart, ledgerAtStart} = activeRound
+  const answers = s.events.slice(eventsAtStart).filter(e => e.roundQuestion && e.mode === '听力理解')
+  const changes = new Map()
+  for (const entry of s.ledger.slice(ledgerAtStart)) {
+    if (entry.channel !== '听力') continue
+    const previous = changes.get(entry.w)
+    changes.set(entry.w, {before: previous?.before ?? entry.before, after: entry.after})
+  }
+  const states = [...changes.values()]
+  const gained = states.filter(e => e.before !== '有效资产' && e.after === '有效资产').length
+  const lost = states.filter(e => e.before === '有效资产' && e.after !== '有效资产').length
+  app.innerHTML = title('本轮结算') + card('<h2>已完成 ' + completed + ' / ' + total + ' 题</h2><p>听懂 ' +
+    answers.filter(e => e.ok).length + ' / ' + answers.length + ' 道听力题 · ' + verification +
+    '</p><p>本轮有效听力资产增加 ' + gained + ' 项，减少 ' + lost + ' 项。</p>' +
+    btn('next-round', '继续下一轮', 'primary') + btn('home', '结束训练'))
+  on('next-round', startRound)
+  on('home', () => nav('首页'))
+}
+
+function offerVerification() {
+  cleanup()
+  current = null
+  if (!choose(s, true)) return settleRound('暂无可用陌生片段')
+  app.innerHTML = title('陌生听力验证') + card('<h2>已完成 ' + activeRound.completed + ' / ' + activeRound.total +
+    ' 题</h2><p>听一个未学过的片段，最长一分钟。</p>' +
+    btn('verify', '开始验证', 'primary') + btn('skip', '跳过验证'))
+  on('verify', async event => {
+    const button = event.currentTarget
+    button.disabled = true
+    $('#skip').disabled = true
+    try {
+      await round(true)
+    } finally {
+      if (button.isConnected) {
+        button.disabled = false
+        $('#skip').disabled = false
+      }
+    }
+  })
+  on('skip', () => settleRound())
+}
+
 async function round(benchmark = false) {
   cleanup();
   selected.clear();
-  current = choose(s, benchmark);
-  if (!current) {
-    app.innerHTML = title('本次训练结束') + card('当前范围内没有可用的' + (benchmark ? '陌生验证' : '训练') + '片段。') + btn('home', '返回首页');
-    on('home', () => nav('首页'));
-    return
-  }
-  const {
-    c,
-    m
-  } = current, stamp = epoch;
-  mode = benchmark ? '陌生验证' : ['听力理解', '跟读模仿', '主动表达'][s.events.filter(e => ['听力理解', '跟读模仿', '主动表达'].includes(e.mode)).length % 3]
+  const shadowing = !benchmark && isShadowingTurn(activeRound.scheduled + activeRound.completed)
+    ? choose(s, false, true)
+    : null
+  current = shadowing || choose(s, benchmark)
+  if (!current) return settleRound(benchmark ? '暂无可用陌生片段' : '暂无可用训练片段')
+  const {c, m} = current, stamp = epoch;
+  mode = benchmark ? '陌生验证' : shadowing ? '跟读模仿' : '听力理解'
   const exposed = structuredClone(s);
-  (exposed.exposures ??= []).push(c.text);
-  await save(exposed);
+  const exposures = exposed.exposures ??= [];
+  if (!exposures.includes(c.text)) {
+    exposures.push(c.text);
+    await save(exposed)
+  }
   const blob = await read('media', m.id);
   if (stamp !== epoch) return;
   if (!blob) throw Error('视频缺失，请重新关联原文件');
   url = URL.createObjectURL(blob)
-  app.innerHTML = title(mode) + card('<small>' + esc(m.name) + ' · ' + Math.ceil(c.end - c.start) + ' 秒</small><div class="frame"><video playsinline preload="auto"></video><div class="submask" hidden></div></div><label><input id="mask" type="checkbox"> 遮住画面下方的内嵌字幕</label>' + btn('play', '播放片段') + '<div id="task"></div>') + btn('end', benchmark ? '跳过并结束' : '结束本次训练')
+  const {total, completed} = activeRound
+  const progress = benchmark ? '' : '<div class="round-progress"><small>第 ' + (completed + 1) + ' / ' + total +
+    ' 题</small><progress aria-label="本轮训练进度" value="' + completed + '" max="' + total + '"></progress></div>'
+  app.innerHTML = progress + title(mode) + card('<small>' + esc(m.name) + ' · ' + Math.ceil(c.end - c.start) + ' 秒</small><div class="frame"><video playsinline preload="auto"></video><div class="submask" hidden></div></div><label><input id="mask" type="checkbox"> 遮住画面下方的内嵌字幕</label>' + btn('play', '播放片段') + '<div id="task"></div>') + btn('end', benchmark ? '跳过验证' : '提前结束本轮')
   const mask = $('#mask');
   mask.checked = s.mask ?? true;
   $('.submask').hidden = !mask.checked;
@@ -303,64 +365,15 @@ async function round(benchmark = false) {
     await v.play()
   })
   on('end', () => {
-    if (benchmark) return nav('首页');
-    cleanup();
-    app.innerHTML = title('本次训练结束') + card('<h2>用一个陌生片段验证理解</h2><p>最长一分钟，结果按自评记录。</p>' + btn('verify', '开始验证', 'primary') + btn('skip', '稍后再做'));
-    on('verify', () => round(true));
-    on('skip', () => nav('首页'))
+    if (saving) return
+    if (benchmark || !activeRound.completed) return settleRound()
+    offerVerification()
   })
   const task = $('#task');
   if (mode === '跟读模仿') {
-    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p>' + btn('done', '已跟读，下一条', 'primary');
-    on('done', () => finish(true));
-    return
-  }
-  if (mode === '主动表达') {
-    task.innerHTML = '<p>' + esc(c.zh || '听完片段，用自己的日语复述这句话。') + '</p><small>本机录音自查，不计入口语有效资产。</small><p>' + btn('record', '开始录音') + '</p><audio controls hidden></audio>' + '<div id="spoken-review"></div>' + btn('pass', '跳过');
-    on('pass', () => finish(false));
-    on('record', async () => {
-      if (rec?.state === 'recording') {
-        rec.stop();
-        return
-      }
-      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error('录音需要 HTTPS 和支持录音的浏览器');
-      const mic = await navigator.mediaDevices.getUserMedia({
-        audio: true
-      });
-      if (epoch !== stamp) {
-        mic.getTracks().forEach(t => t.stop());
-        return
-      }
-      stream = mic;
-      rec = new MediaRecorder(mic);
-      const parts = [],
-        r = rec;
-      r.ondataavailable = e => parts.push(e.data);
-      r.onstop = () => {
-        mic.getTracks().forEach(t => t.stop());
-        if (epoch !== stamp) return;
-        if (recordURL) URL.revokeObjectURL(recordURL);
-        recordURL = URL.createObjectURL(new Blob(parts, {
-          type: r.mimeType
-        }));
-        $('audio').src = recordURL;
-        $('audio').hidden = false;
-        $('#record').textContent = '重新录音';
-        selected.clear();
-        const review=$('#spoken-review');
-        review.innerHTML='<p>回听后，点选你实际说出的词。也可以用自己的说法通过。</p><div class="tokens">'+c.words.map((w,i)=>btn('said'+i,esc(w.form))).join('')+'</div>'+btn('oral-ok','意思表达到了','primary')+btn('oral-retry','还需练习');
-        c.words.forEach((w,i)=>on('said'+i,()=>{
-          if(selected.has(w.lemma))selected.delete(w.lemma);else selected.add(w.lemma);
-          c.words.forEach((v,k)=>$('#said'+k).classList.toggle('active',selected.has(v.lemma)))
-        }));
-        on('oral-ok',()=>finish(true,null,true));
-        on('oral-retry',()=>finish(false,null,true))
-      };
-      $('#spoken-review').innerHTML='';
-      selected.clear();
-      r.start();
-      $('#record').textContent = '停止录音'
-    });
+    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p>' + btn('done', '已跟读', 'primary') + btn('pass', '跳过跟读')
+    on('done', () => finish(true))
+    on('pass', () => finish(false))
     return
   }
   task.innerHTML = '<p>' + btn('yes', '听懂了', 'primary') + btn('no', '没听懂') + '</p>';
@@ -405,9 +418,10 @@ function verifyTarget(understood) {
   on('unsure', () => finish(understood))
 }
 let saving = false
-async function finish(ok, target = null, oralReview = false) {
+async function finish(ok, target = null) {
   if (saving) return;
   saving = true;
+  const stamp = epoch;
   try {
     const n = structuredClone(s),
       {
@@ -423,11 +437,8 @@ async function finish(ok, target = null, oralReview = false) {
       }
     }
     if (isCheck && first && target) asset(n, target.lemma, '听力', target.pass ? '通过' : '失败', id);
-    if(oralReview && ok){
-      for(const lemma of selected)asset(n,lemma,'口语','自评说出',id)
-    }
     n.events.push({
-      oralReview,
+      roundQuestion: !isCheck,
       time: Date.now(),
       id,
       text: c.text,
@@ -437,7 +448,10 @@ async function finish(ok, target = null, oralReview = false) {
       selected: [...selected]
     });
     await save(n);
-    if (isCheck) nav('首页');
+    if (stamp !== epoch) return
+    if (isCheck) return settleRound(ok ? '陌生片段已听懂' : '陌生片段未听懂')
+    activeRound.completed++
+    if (activeRound.completed === activeRound.total) offerVerification()
     else await round()
   } finally {
     saving = false
@@ -449,7 +463,23 @@ function assets() {
 }
 
 function settings() {
-  app.innerHTML = title('设置') + card('<h2>学习数据备份</h2><p>JSON 含字幕、索引、学习记录与资产流水。视频请单独保留。清除网站数据会清空本机资料。</p>' + btn('export', '导出 JSON') + '<label>恢复学习备份<input type="file" id="restore" accept=".json"></label>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
+  app.innerHTML = title('设置') + card('<label>每轮题数 <select id="round-size">' +
+    roundSizes.map(size => '<option value="' + size + '"' + (size === roundSize(s) ? ' selected' : '') + '>' + size + ' 题</option>').join('') +
+    '</select></label>') + card('<h2>学习数据备份</h2><p>JSON 含字幕、索引、学习记录与资产流水。视频请单独保留。清除网站数据会清空本机资料。</p>' + btn('export', '导出 JSON') + '<label>恢复学习备份<input type="file" id="restore" accept=".json"></label>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
+  $('#round-size').onchange = async event => {
+    const select = event.currentTarget
+    select.disabled = true
+    try {
+      const n = structuredClone(s)
+      n.roundSize = Number(select.value)
+      await save(n)
+    } catch (err) {
+      select.value = roundSize(s)
+      msg(err.message)
+    } finally {
+      select.disabled = false
+    }
+  }
   navigator.storage?.estimate?.().then(v => {
     if ($('#space')) $('#space').textContent = '已用 ' + Math.round(v.usage / 1e6) + ' MB / 配额约 ' + Math.round(v.quota / 1e6) + ' MB'
   });
