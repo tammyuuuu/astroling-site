@@ -1,4 +1,4 @@
-const cache = 'astroling-shell-v2'
+const cache = 'astroling-shell-v3'
 const assets = [
   './', 'index.html', 'style.css', 'app.js', 'core.mjs',
   'manifest.webmanifest', 'icon.png?v=2', 'icon512.png?v=2',
