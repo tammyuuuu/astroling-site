@@ -1,6 +1,6 @@
 {
-  "name": "星语 · Astroling",
-  "short_name": "星语 · Astroling",
+  "name": "星语",
+  "short_name": "星语",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
