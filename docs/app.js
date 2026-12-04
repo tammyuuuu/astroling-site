@@ -1,0 +1,484 @@
+import {
+  fresh,
+  words,
+  parseSubs,
+  clean,
+  asset,
+  choose
+} from './core.mjs'
+const $ = s => document.querySelector(s),
+  app = $('#app'),
+  esc = v => String(v ?? '').replace(/[&<>"']/g, x => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  } [x]))
+const btn = (id, t, cls = '') => '<button id="' + id + '" class="' + cls + '">' + t + '</button>',
+  card = t => '<section class="card">' + t + '</section>',
+  title = t => '<h1>' + t + '</h1>'
+const on = (id, fn) => document.getElementById(id)?.addEventListener('click', async e => {
+  try {
+    await fn(e)
+  } catch (err) {
+    msg(err.message)
+  }
+})
+let noticeTimer;
+
+function msg(t) {
+  $('#notice').textContent = t;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => $('#notice').textContent = '', 5500)
+}
+const db = await new Promise((ok, no) => {
+  const r = indexedDB.open('kotoba-local', 1);
+  r.onupgradeneeded = () => {
+    r.result.createObjectStore('data');
+    r.result.createObjectStore('media')
+  };
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error)
+})
+
+function read(store, key) {
+  return new Promise((ok, no) => {
+    const r = db.transaction(store).objectStore(store).get(key);
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error)
+  })
+}
+let s = (await read('data', 'book')) || fresh()
+async function save(next, media) {
+  const previousRevision = s.revision || 0
+  await new Promise((ok, no) => {
+    const tx = db.transaction(['data', 'media'], 'readwrite'),
+      data = tx.objectStore('data')
+    tx.oncomplete = ok
+    let conflict = false
+    tx.onabort = () => no(conflict ? Error('另一窗口已更新记录，请刷新后继续') : tx.error || Error('保存失败，请检查存储空间'))
+    const check = data.get('book')
+    check.onsuccess = () => {
+      if ((check.result?.revision || 0) !== previousRevision) {
+        conflict = true;
+        tx.abort();
+        return
+      }
+      next.revision = previousRevision + 1;
+      data.put(next, 'book')
+      if (media) {
+        const store = tx.objectStore('media');
+        if (media.blob) store.put(media.blob, media.id);
+        else store.delete(media.id)
+      }
+    }
+  });
+  s = next
+}
+let page = '首页',
+  current, mode, selected = new Set(),
+  url, rec, stream, recordURL, epoch = 0
+const labels = ['首页', '训练', '素材', '资产'],
+  paths = ['M3 10 12 3l9 7v11H3z M9 21v-8h6v8', 'M4 4h16v16H4z M10 8l6 4-6 4z', 'M2 6h8l2 3h10v11H2z', 'M3 4h8l1 2 1-2h8v15h-8l-1 2-1-2H3z']
+
+function cleanup() {
+  epoch++;
+  if (rec?.state === 'recording') rec.stop();
+  stream?.getTracks().forEach(t => t.stop());
+  for (const u of [url, recordURL])
+    if (u) URL.revokeObjectURL(u);
+  url = recordURL = null
+}
+
+function nav(p) {
+  cleanup();
+  page = p;
+  current = null;
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.textContent === p));
+  ({
+    首页: home,
+    训练: training,
+    素材: library,
+    资产: assets,
+    设置: settings
+  })[p]();
+  scrollTo(0, 0)
+}
+$('nav').innerHTML = labels.map((t, i) => '<button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="' + paths[i] + '"/></svg>' + t + '</button>').join('')
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => nav(b.textContent));
+on('settings', () => nav('设置'))
+
+function home() {
+  const checks = s.events.filter(e => e.mode === '陌生验证'),
+    days = Object.groupBy ? Object.groupBy(checks, e => new Date(e.time).toLocaleDateString()) : checks.reduce((a, e) => {
+      (a[new Date(e.time).toLocaleDateString()] ??= []).push(e);
+      return a
+    }, {}),
+    rates = Object.values(days).map(d => 100 * d.filter(e => e.ok).length / d.length),
+    pts = rates.map((r, i) => [4 + 290 * i / Math.max(1, rates.length - 1), 63 - .58 * r])
+  app.innerHTML = title('学习概览') + card('<h2>陌生材料理解率</h2><small>自评 · 按验证日期汇总</small><strong class="num">' + (rates.length ? Math.round(rates.at(-1)) + '%' : '—') + '</strong>' + (pts.length ? '<svg class="trend" viewBox="0 0 300 70"><polyline fill="none" stroke="#829779" stroke-width="3" points="' + pts.join(' ') + '"/>' + pts.map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="3" fill="#657D60"/>').join('') + '</svg><small>' + esc(Object.keys(days)[0]) + ' 至 ' + esc(Object.keys(days).at(-1)) + '</small>' : '<p class="muted">完成首次陌生片段验证后，这里会显示你的趋势。</p>')) + btn('go', '开始学习', 'primary') + '<div class="grid">' + ['听力', '口语'].map((t, i) => '<section class="card accent ' + (i ? 'sand' : '') + '"><h2>' + t + '资产</h2><strong class="num">' + Object.values(s.assets).filter(a => a.channel === t && a.state === '有效资产').length + '</strong><small>有效词汇与表达</small></section>').join('') + '</div>' + card('<h2>高频词汇覆盖率</h2>听力　待计算<br>口语　待计算<p class="muted">尚未配置可靠的高频词表。</p>');
+  on('go', () => nav('训练'))
+}
+
+function library() {
+  app.innerHTML = title('素材库') + card('<h2>导入影视素材</h2><label>选择视频和学习包<input id="movie" type="file" multiple></label><small>在“文件”中选择一部视频及配套 JSON、SRT 或 VTT，也可分两次选择。</small><p id="picked" role="status"></p>' + btn('add', '解析并保存', 'primary') + '<small>文件仅保存在本机。大文件建议使用电脑工具分段。</small>') + s.materials.map((m, i) => card('<h2>' + esc(m.name) + '</h2><p>' + m.cues.length + ' 条台词 · ' + (m.available ? '已就绪' : '缺少视频') + ' · ' + (m.size / 1e6).toFixed(1) + ' MB</p><small>已接触 ' + new Set(s.events.filter(e => e.id.startsWith(m.id + '/')).map(e => e.id)).size + ' 条 · 平均句长 ' + Math.round(m.cues.reduce((n, c) => n + c.words.length, 0) / m.cues.length) + ' 词</small><p>' + btn('edit' + i, '编辑字幕') + ' ' + (m.available ? btn('del' + i, '移除视频') : '<label>重新关联原视频<input type="file" id="attach' + i + '" accept="video/*"></label>') + '</p>')).join('')
+  let f, sub
+  const picker=$('#movie'), addButton=$('#add'), picked=$('#picked')
+  addButton.disabled=true
+  picker.onchange=()=>{
+    const files=Array.from(picker.files)
+    const videos=files.filter(file=>file.type.startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(file.name))
+    const packages=files.filter(file=>/\.(json|srt|vtt)$/i.test(file.name))
+    picker.value=''
+    if(videos.length>1 || packages.length>1 || videos.length+packages.length!==files.length){msg('每次请选择一部视频和一份配套字幕或学习包');return}
+    f=videos[0] || f
+    sub=packages[0] || sub
+    picked.textContent=[f?.name || '待选视频',sub?.name || '待选学习包'].join(' · ')
+    addButton.disabled=!(f && sub)
+  }
+  on('add', async e => {
+    const b=e.currentTarget;
+    if (!f || !sub) throw Error('请选择视频和对应字幕');
+    b.disabled = true; picker.disabled=true; b.textContent='正在读取素材…';
+    try {
+      const estimate = await navigator.storage?.estimate?.();
+      if (estimate?.quota && f.size > estimate.quota - estimate.usage) throw Error('可用存储不足。请使用较短的学习片段。');
+      const cues = parseSubs(await sub.text()),
+        v = document.createElement('video'),
+        u = URL.createObjectURL(f);
+      try {
+        await new Promise((ok, no) => {
+          v.preload='metadata';
+          v.playsInline=true;
+          const timer=setTimeout(()=>no(Error('读取超时。请确认文件已下载到本机后重试。')),30000);
+          v.onloadedmetadata=()=>{clearTimeout(timer);ok()};
+          v.onerror = () => {clearTimeout(timer);no(Error('浏览器无法读取此视频，请转换为 H.264 MP4'))};
+          v.src = u
+        });
+        if (cues.at(-1).end > v.duration + 1) throw Error('字幕超出视频长度，请检查是否匹配')
+      } finally {
+        URL.revokeObjectURL(u)
+      }
+      const next = structuredClone(s),
+        id = crypto.randomUUID();
+      next.materials.push({
+        id,
+        name: f.name,
+        size: f.size,
+        cues,
+        available: true
+      });
+      b.textContent='正在保存到本机…';
+      await save(next, {
+        id,
+        blob: f
+      });
+      library();
+      msg('素材已加入训练池')
+    } finally {
+      picker.disabled=false; b.textContent='解析并保存'; b.disabled = false
+    }
+  })
+  s.materials.forEach((m, i) => {
+    on('del' + i, async () => {
+      if (!confirm('移除本机视频？字幕、资产和学习记录会保留。')) return;
+      const n = structuredClone(s);
+      n.materials[i].available = false;
+      await save(n, {
+        id: m.id
+      });
+      library()
+    });
+    const a = $('#attach' + i);
+    if (a) a.onchange = async () => {
+      try {
+        const f = a.files[0];
+        if (f.name !== m.name || f.size !== m.size) throw Error('请选择原视频文件');
+        const n = structuredClone(s);
+        n.materials[i].available = true;
+        await save(n, {
+          id: m.id,
+          blob: f
+        });
+        library()
+      } catch (e) {
+        msg(e.message)
+      }
+    };
+    on('edit' + i, () => editor(i, 0))
+  })
+}
+
+function editor(i, j) {
+  const m = s.materials[i],
+    c = m.cues[j];
+  app.innerHTML = title('编辑字幕') + card('<label>台词 <select id="cue">' + m.cues.map((cue, k) => '<option value="'+(k+1)+'" ' + (k === j ? 'selected' : '') + '>' + (k + 1) + ' · '+esc(cue.text.slice(0,16))+(cue.flagged?' · 待校对':'')+'</option>').join('') + '</select></label><label>日语<textarea id="ja">' + esc(c.text) + '</textarea></label><label>中文<textarea id="zh">' + esc(c.zh) + '</textarea></label><label><input type="checkbox" id="flag" '+(c.flagged?'checked':'')+'> 标记为待校对，暂停用于训练</label>' + btn('commit', '保存修改', 'primary') + btn('back', '返回素材'));
+  $('#cue').onchange = e => editor(i, +e.target.value - 1);
+  on('back', library);
+  on('commit', async () => {
+    const n = structuredClone(s),
+      c = n.materials[i].cues[j],
+      t = $('#ja').value.trim();
+    if (!t) throw Error('字幕不能为空');
+    (n.edits ??= []).push({
+      id: m.id + '/' + j,
+      time: Date.now(),
+      old: structuredClone(c)
+    });
+    if (t !== c.text) c.words = words(t);
+    c.text = t;
+    c.zh = $('#zh').value.trim();
+      c.flagged = $('#flag').checked;
+    await save(n);
+    library()
+  })
+}
+
+function training() {
+  const options = s.materials.filter(m => m.available);
+  app.innerHTML = title('训练') + card('<h2>影视片段练习</h2>' + (options.length ? '<label>素材范围 <select id="lock"><option value="">全部素材</option>' + options.map(m => '<option value="' + esc(m.id) + '" ' + (s.lock === m.id ? 'selected' : '') + '>' + esc(m.name) + '</option>').join('') + '</select></label>' + btn('start', '进入训练', 'primary') : '<p>先导入一段有日语台词的影视素材。</p>' + btn('open', '前往素材库', 'primary')));
+  on('open', () => nav('素材'));
+  on('start', async () => {
+    const n = structuredClone(s);
+    n.lock = $('#lock').value;
+    await save(n);
+    await round()
+  })
+}
+async function round(benchmark = false) {
+  cleanup();
+  selected.clear();
+  current = choose(s, benchmark);
+  if (!current) {
+    app.innerHTML = title('本次训练结束') + card('当前范围内没有可用的' + (benchmark ? '陌生验证' : '训练') + '片段。') + btn('home', '返回首页');
+    on('home', () => nav('首页'));
+    return
+  }
+  const {
+    c,
+    m
+  } = current, stamp = epoch;
+  mode = benchmark ? '陌生验证' : ['听力理解', '跟读模仿', '主动表达'][s.events.filter(e => ['听力理解', '跟读模仿', '主动表达'].includes(e.mode)).length % 3]
+  const exposed = structuredClone(s);
+  (exposed.exposures ??= []).push(c.text);
+  await save(exposed);
+  const blob = await read('media', m.id);
+  if (stamp !== epoch) return;
+  if (!blob) throw Error('视频缺失，请重新关联原文件');
+  url = URL.createObjectURL(blob)
+  app.innerHTML = title(mode) + card('<small>' + esc(m.name) + ' · ' + Math.ceil(c.end - c.start) + ' 秒</small><div class="frame"><video playsinline preload="auto"></video><div class="submask" hidden></div></div><label><input id="mask" type="checkbox"> 遮住画面下方的内嵌字幕</label>' + btn('play', '播放片段') + '<div id="task"></div>') + btn('end', benchmark ? '跳过并结束' : '结束本次训练')
+  const mask = $('#mask');
+  mask.checked = s.mask ?? true;
+  $('.submask').hidden = !mask.checked;
+  mask.onchange = async () => {
+    const n = structuredClone(s);
+    n.mask = mask.checked;
+    $('.submask').hidden = !mask.checked;
+    try {
+      await save(n)
+    } catch (e) {
+      msg(e.message)
+    }
+  }
+  const v = $('video');
+  let stopTimer;
+  v.onplaying = () => {
+    clearTimeout(stopTimer);
+    stopTimer = setTimeout(() => v.pause(), Math.max(0, c.end - v.currentTime) * 1000)
+  };
+  v.onpause = () => clearTimeout(stopTimer);
+  v.onwaiting = () => clearTimeout(stopTimer);
+  v.onloadedmetadata = () => {
+    v.currentTime = c.start
+  };
+  v.src = url;
+  v.ontimeupdate = () => {
+    if (v.currentTime >= c.end && !v.paused) v.pause()
+  };
+  v.onerror = () => msg('视频无法播放，请检查编码或重新关联');
+  on('play', async () => {
+    v.currentTime = c.start;
+    await v.play()
+  })
+  on('end', () => {
+    if (benchmark) return nav('首页');
+    cleanup();
+    app.innerHTML = title('本次训练结束') + card('<h2>用一个陌生片段验证理解</h2><p>最长一分钟，结果按自评记录。</p>' + btn('verify', '开始验证', 'primary') + btn('skip', '稍后再做'));
+    on('verify', () => round(true));
+    on('skip', () => nav('首页'))
+  })
+  const task = $('#task');
+  if (mode === '跟读模仿') {
+    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p>' + btn('done', '已跟读，下一条', 'primary');
+    on('done', () => finish(true));
+    return
+  }
+  if (mode === '主动表达') {
+    task.innerHTML = '<p>' + esc(c.zh || '听完片段，用自己的日语复述这句话。') + '</p><small>本机录音自查，不计入口语有效资产。</small><p>' + btn('record', '开始录音') + '</p><audio controls hidden></audio>' + '<div id="spoken-review"></div>' + btn('pass', '跳过');
+    on('pass', () => finish(false));
+    on('record', async () => {
+      if (rec?.state === 'recording') {
+        rec.stop();
+        return
+      }
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error('录音需要 HTTPS 和支持录音的浏览器');
+      const mic = await navigator.mediaDevices.getUserMedia({
+        audio: true
+      });
+      if (epoch !== stamp) {
+        mic.getTracks().forEach(t => t.stop());
+        return
+      }
+      stream = mic;
+      rec = new MediaRecorder(mic);
+      const parts = [],
+        r = rec;
+      r.ondataavailable = e => parts.push(e.data);
+      r.onstop = () => {
+        mic.getTracks().forEach(t => t.stop());
+        if (epoch !== stamp) return;
+        if (recordURL) URL.revokeObjectURL(recordURL);
+        recordURL = URL.createObjectURL(new Blob(parts, {
+          type: r.mimeType
+        }));
+        $('audio').src = recordURL;
+        $('audio').hidden = false;
+        $('#record').textContent = '重新录音';
+        selected.clear();
+        const review=$('#spoken-review');
+        review.innerHTML='<p>回听后，点选你实际说出的词。也可以用自己的说法通过。</p><div class="tokens">'+c.words.map((w,i)=>btn('said'+i,esc(w.form))).join('')+'</div>'+btn('oral-ok','意思表达到了','primary')+btn('oral-retry','还需练习');
+        c.words.forEach((w,i)=>on('said'+i,()=>{
+          if(selected.has(w.lemma))selected.delete(w.lemma);else selected.add(w.lemma);
+          c.words.forEach((v,k)=>$('#said'+k).classList.toggle('active',selected.has(v.lemma)))
+        }));
+        on('oral-ok',()=>finish(true,null,true));
+        on('oral-retry',()=>finish(false,null,true))
+      };
+      $('#spoken-review').innerHTML='';
+      selected.clear();
+      r.start();
+      $('#record').textContent = '停止录音'
+    });
+    return
+  }
+  task.innerHTML = '<p>' + btn('yes', '听懂了', 'primary') + btn('no', '没听懂') + '</p>';
+  on('yes', () => benchmark ? verifyTarget(true) : finish(true));
+  on('no', () => {
+    if (benchmark) return verifyTarget(false);
+    // Reveal the original bilingual captions as well as the editable transcript.
+    v.pause();
+    v.currentTime = (c.start + c.end) / 2;
+    mask.checked = false;
+    $('.submask').hidden = true;
+    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p><div class="tokens">' + c.words.map((w, i) => btn('w' + i, esc(w.form))).join('') + '</div><p id="defs"></p><details><summary>查看整句翻译</summary>' + esc(c.zh || '素材包未附译文。若影片带双语硬字幕，可重播查看画面中的中文。') + '</details>' + btn('savewords', '记录所选词', 'primary') + btn('sentence', '单词都认识，但整句没听懂');
+    c.words.forEach((w, i) => on('w' + i, e => {
+      if (selected.has(w.lemma)) selected.delete(w.lemma);
+      else selected.add(w.lemma);
+      c.words.forEach((v, k) => $('#w' + k).classList.toggle('active', selected.has(v.lemma)));
+      $('#defs').textContent = c.words.filter(v => selected.has(v.lemma)).map(v => v.form + ' · ' + (v.reading || '未附读音') + ' · ' + (v.meaning || '未附释义')).join('　')
+    }));
+    on('savewords', () => {
+      if (!selected.size) throw Error('请先选择词汇');
+      return finish(false)
+    });
+    on('sentence', () => {
+      selected.clear();
+      return finish(false)
+    })
+  })
+}
+
+function verifyTarget(understood) {
+  const candidate = current.c.words.find(w => s.assets[JSON.stringify(['听力', w.lemma])])
+  if (!candidate) return finish(understood)
+  $('#task').innerHTML = '<p>刚才听音时，你能独立辨认「' + esc(candidate.form) + '」及其意思吗？</p>' + btn('confirmed', '能辨认', 'primary') + btn('miss', '没能辨认') + btn('unsure', '跳过词汇验证')
+  on('confirmed', () => finish(understood, {
+    lemma: candidate.lemma,
+    pass: true
+  }))
+  on('miss', () => finish(understood, {
+    lemma: candidate.lemma,
+    pass: false
+  }))
+  on('unsure', () => finish(understood))
+}
+let saving = false
+async function finish(ok, target = null, oralReview = false) {
+  if (saving) return;
+  saving = true;
+  try {
+    const n = structuredClone(s),
+      {
+        id,
+        c
+      } = current,
+      first = !n.events.some(e => e.text === c.text),
+      isCheck = mode === '陌生验证';
+    if (mode === '听力理解' || isCheck) {
+      for (const lemma of new Set(c.words.map(w => w.lemma))) {
+        if (!ok && selected.has(lemma)) asset(n, lemma, '听力', '失败', id);
+        if (ok) asset(n, lemma, '听力', '听懂', id)
+      }
+    }
+    if (isCheck && first && target) asset(n, target.lemma, '听力', target.pass ? '通过' : '失败', id);
+    if(oralReview && ok){
+      for(const lemma of selected)asset(n,lemma,'口语','自评说出',id)
+    }
+    n.events.push({
+      oralReview,
+      time: Date.now(),
+      id,
+      text: c.text,
+      mode,
+      ok,
+      target,
+      selected: [...selected]
+    });
+    await save(n);
+    if (isCheck) nav('首页');
+    else await round()
+  } finally {
+    saving = false
+  }
+}
+
+function assets() {
+  app.innerHTML = title('资产账本') + card('<h2>词汇与表达</h2>' + (Object.values(s.assets).map(a => '<div class="line"><b>' + esc(a.w) + '</b>　' + esc(a.state) + '<br><small>' + esc(a.channel) + ' · ' + (a.contexts.length ? '可信程度 ' + ['低', '中', '高'][Math.min(2, a.contexts.length - 1)] : '尚无独立验证') + '</small></div>').join('') || '<p>完成听力训练后，这里会出现你的第一笔记录。</p>')) + card('<h2>资产流水</h2>' + s.ledger.slice(-100).reverse().map(l => '<div class="line">' + esc(l.w) + ' · ' + esc(l.before) + ' → ' + esc(l.after) + '<br><small>' + new Date(l.time).toLocaleString() + '</small></div>').join('') + '<small>最近 100 笔，完整历史可导出。</small>') + card('<h2>最近练习</h2>' + s.events.slice(-30).reverse().map(e => '<div class="line"><small>' + esc(e.mode) + ' · ' + new Date(e.time).toLocaleDateString() + '</small><br>' + esc(e.text) + '<br>' + esc(e.mode === '主动表达' || e.mode === '跟读模仿' ? (e.oralReview ? (e.ok?'自评表达达意':'自评还需练习') : (e.ok ? '已练习' : '已跳过')) : (e.ok ? '自评听懂' : e.selected?.length ? '未听懂：' + e.selected.join('、') : '整句未听懂')) + '</div>').join(''))
+}
+
+function settings() {
+  app.innerHTML = title('设置') + card('<h2>学习数据备份</h2><p>JSON 含字幕、索引、学习记录与资产流水。视频请单独保留。清除网站数据会清空本机资料。</p>' + btn('export', '导出 JSON') + '<label>恢复学习备份<input type="file" id="restore" accept=".json"></label>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
+  navigator.storage?.estimate?.().then(v => {
+    if ($('#space')) $('#space').textContent = '已用 ' + Math.round(v.usage / 1e6) + ' MB / 配额约 ' + Math.round(v.quota / 1e6) + ' MB'
+  });
+  if (!navigator.storage?.estimate) $('#space').textContent = '浏览器未提供配额';
+  on('export', () => {
+    const a = document.createElement('a'),
+      u = URL.createObjectURL(new Blob([JSON.stringify(s)], {
+        type: 'application/json'
+      }));
+    a.href = u;
+    a.download = '星语 · Astroling 学习备份.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(u), 10000)
+  });
+  $('#restore').onchange = async e => {
+    try {
+      const n = JSON.parse(await e.target.files[0].text());
+      if (n.version !== 1 || !Array.isArray(n.materials) || !Array.isArray(n.events) || !Array.isArray(n.ledger) || !n.assets || typeof n.assets !== 'object' || Object.values(n.assets).some(a => !Array.isArray(a.contexts) || typeof a.w !== 'string') || n.events.some(e => typeof e.id !== 'string') || n.ledger.some(l => !l || typeof l.w !== 'string')) throw Error('备份格式无效');
+      for (const m of n.materials) {
+        m.cues = clean(m.cues);
+        m.available = !!await read('media', m.id)
+      }
+      if (!confirm('用此备份替换当前学习记录？')) return;
+      await save(n);
+      nav('首页');
+      msg('学习备份已恢复')
+    } catch (err) {
+      msg(err.message)
+    }
+  }
+}
+nav('首页');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => msg('离线缓存未启用，请检查 HTTPS'))
