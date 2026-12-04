@@ -7,7 +7,8 @@ import {
   choose,
   roundSizes,
   roundSize,
-  isShadowingTurn
+  isShadowingTurn,
+  learningOverview
 } from './core.mjs'
 const $ = s => document.querySelector(s),
   app = $('#app'),
@@ -82,7 +83,7 @@ async function save(next, media) {
 let page = '首页',
   current, mode, selected = new Set(),
   url, activeRound, epoch = 0
-const labels = ['首页', '训练', '素材', '资产'],
+const labels = ['首页', '训练', '素材', '词汇'],
   paths = ['M3 10 12 3l9 7v11H3z M9 21v-8h6v8', 'M4 4h16v16H4z M10 8l6 4-6 4z', 'M2 6h8l2 3h10v11H2z', 'M3 4h8l1 2 1-2h8v15h-8l-1 2-1-2H3z']
 
 function cleanup() {
@@ -102,7 +103,7 @@ function nav(p) {
     首页: home,
     训练: training,
     素材: library,
-    资产: assets,
+    词汇: vocabulary,
     设置: settings
   })[p]();
   scrollTo(0, 0)
@@ -111,6 +112,7 @@ $('nav').innerHTML = labels.map((t, i) => '<button><svg viewBox="0 0 24 24" fill
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => nav(b.textContent));
 
 function home() {
+  const stats = learningOverview(s)
   const checks = s.events.filter(e => e.mode === '陌生验证'),
     days = Object.groupBy ? Object.groupBy(checks, e => new Date(e.time).toLocaleDateString()) : checks.reduce((a, e) => {
       (a[new Date(e.time).toLocaleDateString()] ??= []).push(e);
@@ -119,7 +121,11 @@ function home() {
     rates = Object.values(days).map(d => 100 * d.filter(e => e.ok).length / d.length),
     pts = rates.map((r, i) => [4 + 290 * i / Math.max(1, rates.length - 1), 63 - .58 * r])
   app.innerHTML = '<div class="page-heading">' + title('学习概览') +
-    '<button id="settings" class="icon-button" aria-label="设置"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.8v2.9l1.8 1.8-2 3.4-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.4 1.8-1.8v-2.9L3.1 8.8l2-3.4 2.3 1.1 2-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>' + card('<h2>陌生材料理解率</h2><small>自评 · 按验证日期汇总</small><strong class="num">' + (rates.length ? Math.round(rates.at(-1)) + '%' : '—') + '</strong>' + (pts.length ? '<svg class="trend" viewBox="0 0 300 70"><polyline fill="none" stroke-width="3" points="' + pts.join(' ') + '"/>' + pts.map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="3"/>').join('') + '</svg><small>' + esc(Object.keys(days)[0]) + ' 至 ' + esc(Object.keys(days).at(-1)) + '</small>' : '<p class="muted">完成首次陌生片段验证后，这里会显示你的趋势。</p>')) + btn('go', '开始学习', 'primary') + '<div class="grid">' + ['听力', '口语'].map((t, i) => '<section class="card accent ' + (i ? 'sand' : '') + '"><h2>' + t + '资产</h2><strong class="num">' + Object.values(s.assets).filter(a => a.channel === t && a.state === '有效资产').length + '</strong><small>有效词汇与表达</small></section>').join('') + '</div>' + card('<h2>高频词汇覆盖率</h2>听力　待计算<br>口语　待计算<p class="muted">尚未配置可靠的高频词表。</p>');
+    '<button id="settings" class="icon-button" aria-label="设置"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.8v2.9l1.8 1.8-2 3.4-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.4 1.8-1.8v-2.9L3.1 8.8l2-3.4 2.3 1.1 2-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>' + card('<h2>陌生材料理解率</h2><small>自评 · 按验证日期汇总</small><strong class="num">' + (rates.length ? Math.round(rates.at(-1)) + '%' : '—') + '</strong>' + (pts.length ? '<svg class="trend" viewBox="0 0 300 70"><polyline fill="none" stroke-width="3" points="' + pts.join(' ') + '"/>' + pts.map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="3"/>').join('') + '</svg><small>' + esc(Object.keys(days)[0]) + ' 至 ' + esc(Object.keys(days).at(-1)) + '</small>' : '<p class="muted">完成首次陌生片段验证后，这里会显示你的趋势。</p>')) + btn('go', '开始学习', 'primary') + card('<h2>今日学习</h2><div class="daily">' +
+    [['完成题数', stats.completed], ['独立听懂', stats.understood], ['新接触词汇', stats.newWords]].map(([label,value]) =>
+      '<div><strong>'+value+'</strong><small>'+label+'</small></div>').join('')+'</div>') +
+    '<div class="grid">' + [['学习中词汇', stats.all.length-stats.mastered], ['已掌握词汇', stats.mastered]].map(([label,value]) =>
+      card('<h2>'+label+'</h2><strong class="num">'+value+'</strong>')).join('') + '</div>' + card('<h2>高频词汇覆盖率</h2>听力　待计算<br>口语　待计算<p class="muted">尚未配置可靠的高频词表。</p>');
   on('settings', () => nav('设置'));
   on('go', () => nav('训练'))
 }
@@ -185,7 +191,7 @@ function library() {
   })
   s.materials.forEach((m, i) => {
     on('del' + i, async () => {
-      if (!confirm('移除本机视频？字幕、资产和学习记录会保留。')) return;
+      if (!confirm('移除本机视频？字幕、词汇和学习记录会保留。')) return;
       const n = structuredClone(s);
       n.materials[i].available = false;
       await save(n, {
@@ -276,10 +282,10 @@ function settleRound(verification = '已跳过验证') {
   const states = [...changes.values()]
   const gained = states.filter(e => e.before !== '有效资产' && e.after === '有效资产').length
   const lost = states.filter(e => e.before === '有效资产' && e.after !== '有效资产').length
-  app.innerHTML = title('本轮结算') + card('<h2>已完成 ' + completed + ' / ' + total + ' 题</h2><p>听懂 ' +
+  app.innerHTML = title('本轮学习总结') + card('<h2>本轮进度 ' + completed + ' / ' + total + ' 题</h2><p>听懂 ' +
     answers.filter(e => e.ok).length + ' / ' + answers.length + ' 道听力题 · ' + verification +
-    '</p><p>本轮有效听力资产增加 ' + gained + ' 项，减少 ' + lost + ' 项。</p>' +
-    btn('next-round', '继续下一轮', 'primary') + btn('home', '结束训练'))
+    '</p><p>本轮新掌握 ' + gained + ' 个听力词汇，' + lost + ' 个需再验证。</p>' +
+    '<div class="peers">' + btn('next-round', '继续下一轮', 'primary') + btn('home', '结束训练') + '</div>')
   on('next-round', startRound)
   on('home', () => nav('首页'))
 }
@@ -288,9 +294,9 @@ function offerVerification() {
   cleanup()
   current = null
   if (!choose(s, true)) return settleRound('暂无可用陌生片段')
-  app.innerHTML = title('陌生听力验证') + card('<h2>已完成 ' + activeRound.completed + ' / ' + activeRound.total +
+  app.innerHTML = title('陌生听力验证') + card('<h2>本轮进度 ' + activeRound.completed + ' / ' + activeRound.total +
     ' 题</h2><p>听一个未学过的片段，最长一分钟。</p>' +
-    btn('verify', '开始验证', 'primary') + btn('skip', '跳过验证'))
+    '<div class="peers">' + btn('verify', '开始验证', 'primary') + btn('skip', '跳过验证') + '</div>')
   on('verify', async event => {
     const button = event.currentTarget
     button.disabled = true
@@ -327,15 +333,17 @@ async function round(benchmark = false) {
   if (stamp !== epoch) return;
   if (!blob) throw Error('视频缺失，请重新关联原文件');
   url = URL.createObjectURL(blob)
+  let heardWithoutText = s.mask ?? true
   const {total, completed} = activeRound
   const progress = benchmark ? '' : '<div class="round-progress"><small>第 ' + (completed + 1) + ' / ' + total +
     ' 题</small><progress aria-label="本轮训练进度" value="' + completed + '" max="' + total + '"></progress></div>'
-  app.innerHTML = progress + title(mode) + card('<small>' + esc(m.name) + ' · ' + Math.ceil(c.end - c.start) + ' 秒</small><div class="frame"><video playsinline preload="auto"></video><div class="submask" hidden></div></div><label><input id="mask" type="checkbox"> 遮住画面下方的内嵌字幕</label>' + btn('play', '播放片段') + '<div id="task"></div>') + btn('end', benchmark ? '跳过验证' : '提前结束本轮')
+  app.innerHTML = progress + title(mode) + card('<small>' + esc(m.name) + ' · ' + Math.ceil(c.end - c.start) + ' 秒</small><div class="frame"><video playsinline preload="auto"></video><div class="submask" hidden></div></div><div class="player-tools">' + btn('play', '播放原声') + '<label><input id="mask" type="checkbox"> 遮挡硬字幕</label></div><div id="task"></div>') + btn('end', benchmark ? '跳过验证' : '提前结束本轮')
   const mask = $('#mask');
   mask.checked = s.mask ?? true;
   $('.submask').hidden = !mask.checked;
   mask.onchange = async () => {
     const n = structuredClone(s);
+    if (!mask.checked) { heardWithoutText = false; current.independent = false }
     n.mask = mask.checked;
     $('.submask').hidden = !mask.checked;
     try {
@@ -347,6 +355,8 @@ async function round(benchmark = false) {
   const v = $('video');
   let stopTimer;
   v.onplaying = () => {
+    if (stamp === epoch && heardWithoutText) current.independent = true
+    if (stamp === epoch) $('#play').textContent = '重播原声'
     clearTimeout(stopTimer);
     stopTimer = setTimeout(() => v.pause(), Math.max(0, c.end - v.currentTime) * 1000)
   };
@@ -371,12 +381,12 @@ async function round(benchmark = false) {
   })
   const task = $('#task');
   if (mode === '跟读模仿') {
-    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p>' + btn('done', '已跟读', 'primary') + btn('pass', '跳过跟读')
+    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p><p class="muted">' + esc(c.zh) + '</p><div class="peers">' + btn('done', '已跟读', 'primary') + btn('pass', '跳过跟读') + '</div>'
     on('done', () => finish(true))
     on('pass', () => finish(false))
     return
   }
-  task.innerHTML = '<p>' + btn('yes', '听懂了', 'primary') + btn('no', '没听懂') + '</p>';
+  task.innerHTML = '<div class="peers">' + btn('yes', '听懂了', 'primary') + btn('no', '没听懂') + '</div>';
   on('yes', () => benchmark ? verifyTarget(true) : finish(true));
   on('no', () => {
     if (benchmark) return verifyTarget(false);
@@ -385,11 +395,17 @@ async function round(benchmark = false) {
     v.currentTime = (c.start + c.end) / 2;
     mask.checked = false;
     $('.submask').hidden = true;
-    task.innerHTML = '<p lang="ja">' + esc(c.text) + '</p><div class="tokens">' + c.words.map((w, i) => btn('w' + i, esc(w.form))).join('') + '</div><p id="defs"></p><details><summary>查看整句翻译</summary>' + esc(c.zh || '素材包未附译文。若影片带双语硬字幕，可重播查看画面中的中文。') + '</details>' + btn('savewords', '记录所选词', 'primary') + btn('sentence', '单词都认识，但整句没听懂');
+    task.innerHTML = '<h2>选择没听懂的词</h2><div class="tokens" lang="ja">' + selectableSubtitle(c) + '</div><p id="defs"></p><details><summary>查看整句翻译</summary>' + esc(c.zh || '素材包未附译文。若影片带双语硬字幕，可重播查看画面中的中文。') + '</details>' + btn('savewords', '确认并继续', 'primary') + btn('sentence', '单词都认识，但整句没听懂');
+    $('#savewords').disabled = true
     c.words.forEach((w, i) => on('w' + i, e => {
       if (selected.has(w.lemma)) selected.delete(w.lemma);
       else selected.add(w.lemma);
-      c.words.forEach((v, k) => $('#w' + k).classList.toggle('active', selected.has(v.lemma)));
+      c.words.forEach((v, k) => {
+        const active = selected.has(v.lemma)
+        $('#w' + k).classList.toggle('active', active)
+        $('#w' + k).setAttribute('aria-pressed', active)
+      })
+      $('#savewords').disabled = !selected.size
       $('#defs').textContent = c.words.filter(v => selected.has(v.lemma)).map(v => v.form + ' · ' + (v.reading || '未附读音') + ' · ' + (v.meaning || '未附释义')).join('　')
     }));
     on('savewords', () => {
@@ -403,10 +419,22 @@ async function round(benchmark = false) {
   })
 }
 
+function selectableSubtitle(cue) {
+  let offset = 0
+  const parts = []
+  for (const [i, word] of cue.words.entries()) {
+    const at = cue.text.indexOf(word.form, offset)
+    if (at < 0) return '<p>'+esc(cue.text)+'</p>'+cue.words.map((w,k)=>btn('w'+k,esc(w.form))).join('')
+    parts.push(esc(cue.text.slice(offset, at)), btn('w'+i, esc(word.form)))
+    offset = at + word.form.length
+  }
+  return parts.join('') + esc(cue.text.slice(offset))
+}
+
 function verifyTarget(understood) {
   const candidate = current.c.words.find(w => s.assets[JSON.stringify(['听力', w.lemma])])
   if (!candidate) return finish(understood)
-  $('#task').innerHTML = '<p>刚才听音时，你能独立辨认「' + esc(candidate.form) + '」及其意思吗？</p>' + btn('confirmed', '能辨认', 'primary') + btn('miss', '没能辨认') + btn('unsure', '跳过词汇验证')
+  $('#task').innerHTML = '<p>刚才听音时，你能独立辨认「' + esc(candidate.form) + '」及其意思吗？</p>' + '<div class="peers">' + btn('confirmed', '能辨认', 'primary') + btn('miss', '没能辨认') + '</div>' + btn('unsure', '跳过词汇验证')
   on('confirmed', () => finish(understood, {
     lemma: candidate.lemma,
     pass: true
@@ -439,6 +467,8 @@ async function finish(ok, target = null) {
     if (isCheck && first && target) asset(n, target.lemma, '听力', target.pass ? '通过' : '失败', id);
     n.events.push({
       roundQuestion: !isCheck,
+      independent: mode === '听力理解' && ok && current.independent === true,
+      lemmas: [...new Set(c.words.map(w => w.lemma))],
       time: Date.now(),
       id,
       text: c.text,
@@ -458,14 +488,36 @@ async function finish(ok, target = null) {
   }
 }
 
-function assets() {
-  app.innerHTML = title('资产账本') + card('<h2>词汇与表达</h2>' + (Object.values(s.assets).map(a => '<div class="line"><b>' + esc(a.w) + '</b>　' + esc(a.state) + '<br><small>' + esc(a.channel) + ' · ' + (a.contexts.length ? '可信程度 ' + ['低', '中', '高'][Math.min(2, a.contexts.length - 1)] : '尚无独立验证') + '</small></div>').join('') || '<p>完成听力训练后，这里会出现你的第一笔记录。</p>')) + card('<h2>资产流水</h2>' + s.ledger.slice(-100).reverse().map(l => '<div class="line">' + esc(l.w) + ' · ' + esc(l.before) + ' → ' + esc(l.after) + '<br><small>' + new Date(l.time).toLocaleString() + '</small></div>').join('') + '<small>最近 100 笔，完整历史可导出。</small>') + card('<h2>最近练习</h2>' + s.events.slice(-30).reverse().map(e => '<div class="line"><small>' + esc(e.mode) + ' · ' + new Date(e.time).toLocaleDateString() + '</small><br>' + esc(e.text) + '<br>' + esc(e.mode === '主动表达' || e.mode === '跟读模仿' ? (e.oralReview ? (e.ok?'自评表达达意':'自评还需练习') : (e.ok ? '已练习' : '已跳过')) : (e.ok ? '自评听懂' : e.selected?.length ? '未听懂：' + e.selected.join('、') : '整句未听懂')) + '</div>').join(''))
+function vocabulary() {
+  const stats = learningOverview(s)
+  let mastered = false
+  app.innerHTML = title('词汇库') + card('<div class="peers">' +
+    btn('learning', '学习中 · ' + (stats.all.length - stats.mastered)) +
+    btn('mastered', '已掌握 · ' + stats.mastered) +
+    '</div><input class="word-search" type="search" id="search" aria-label="搜索词汇" placeholder="搜索日语、读音或中文"><div id="word-list"></div>')
+  function render() {
+    const normalized = value => String(value || '').normalize('NFKC').toLowerCase()
+    const query = normalized($('#search').value.trim())
+    const rows = stats.all.filter(w => w.mastered === mastered &&
+      [w.lemma,w.reading,w.meaning].some(v => normalized(v).includes(query)))
+    for (const [id, active] of [['learning', !mastered], ['mastered', mastered]]) {
+      $('#'+id).classList.toggle('active', active)
+      $('#'+id).setAttribute('aria-pressed', active)
+    }
+    $('#word-list').innerHTML = rows.map(w => '<div class="line"><b lang="ja">'+esc(w.lemma)+'</b> <small lang="ja">'+
+      esc(w.reading || '未附读音')+'</small><div>'+esc(w.meaning || '未附中文释义')+'</div></div>').join('') ||
+      '<p class="muted">'+(query ? '没有匹配的词汇。' : mastered ? '通过陌生语境验证后，词汇会出现在这里。' : '完成练习后，这里会显示接触过的词汇。')+'</p>'
+  }
+  on('learning', () => { mastered = false; render() })
+  on('mastered', () => { mastered = true; render() })
+  $('#search').oninput = render
+  render()
 }
 
 function settings() {
   app.innerHTML = title('设置') + card('<label>每轮题数 <select id="round-size">' +
     roundSizes.map(size => '<option value="' + size + '"' + (size === roundSize(s) ? ' selected' : '') + '>' + size + ' 题</option>').join('') +
-    '</select></label>') + card('<h2>学习数据备份</h2><p>JSON 含字幕、索引、学习记录与资产流水。视频请单独保留。清除网站数据会清空本机资料。</p>' + btn('export', '导出 JSON') + '<label>恢复学习备份<input type="file" id="restore" accept=".json"></label>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
+    '</select></label>') + card('<h2>学习数据备份</h2><p>JSON 含字幕、索引、学习记录与词汇变化历史。视频请单独保留。清除网站数据会清空本机资料。</p>' + btn('export', '导出 JSON') + '<label>恢复学习备份<input type="file" id="restore" accept=".json"></label>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
   $('#round-size').onchange = async event => {
     const select = event.currentTarget
     select.disabled = true

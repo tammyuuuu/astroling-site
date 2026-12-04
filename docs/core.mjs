@@ -115,7 +115,7 @@ export function choose(s, benchmark = false, shadowing = false) {
       const seconds = c.end - c.start
       const characters = [...c.text.replace(/[\p{P}\p{S}\s]/gu, '')].length
       const speed = characters / seconds
-      if (c.flagged || confirmation?.ok !== true || confirmation.text !== c.text ||
+      if (!c.zh?.trim() || c.flagged || confirmation?.ok !== true || confirmation.text !== c.text ||
           seconds < 1 || seconds > 8 || characters > 36 || speed < 2 || speed > 9) return null
       return {item, last: shadowed.get(id) ?? 0, difficulty: characters / 18 + Math.abs(speed - 5) / 4}
     }).filter(Boolean).sort((a, b) => a.last - b.last || a.difficulty - b.difficulty)[0]?.item
@@ -146,4 +146,50 @@ export function choose(s, benchmark = false, shadowing = false) {
     if(score>highest){best=candidate;highest=score}
   }
   return best
+}
+
+
+export function learningOverview(book, now = new Date()) {
+  const today = now.toDateString()
+  const words = new Map()
+  const cues = new Map()
+  const dictionary = new Map()
+  for (const material of book.materials) {
+    material.cues.forEach((cue, i) => {
+      cues.set(material.id + '/' + i, cue)
+      for (const token of cue.words) {
+        const old = dictionary.get(token.lemma)
+        dictionary.set(token.lemma, {
+          reading: old?.reading || token.reading,
+          meaning: old?.meaning || token.meaning
+        })
+      }
+    })
+  }
+  function encounter(lemma, time) {
+    if (!lemma) return
+    const entry = words.get(lemma) || {lemma, ...dictionary.get(lemma), first: Infinity, mastered: false}
+    if (Number.isFinite(time)) entry.first = Math.min(entry.first, time)
+    words.set(lemma, entry)
+  }
+  let completed = 0, understood = 0
+  for (const event of book.events) {
+    const skipped = ['跟读模仿', '主动表达'].includes(event.mode) && !event.ok && !event.oralReview
+    if (skipped) continue
+    if (new Date(event.time).toDateString() === today) {
+      if (event.mode !== '陌生验证') completed++
+      if (event.independent === true && event.mode === '听力理解' && event.ok) understood++
+    }
+    const cue = cues.get(event.id)
+    const lemmas = event.lemmas || (cue?.text === event.text ? cue.words.map(w => w.lemma) : event.selected || [])
+    for (const lemma of lemmas) encounter(lemma, event.time)
+  }
+  for (const change of book.ledger) encounter(change.w, change.time)
+  for (const record of Object.values(book.assets)) {
+    encounter(record.w)
+    if (record.state === '有效资产') words.get(record.w).mastered = true
+  }
+  const all = [...words.values()]
+  return {all, completed, understood, newWords: all.filter(w => new Date(w.first).toDateString() === today).length,
+    mastered: all.filter(w => w.mastered).length}
 }
