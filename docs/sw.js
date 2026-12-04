@@ -1,10 +1,38 @@
-const cache = 'astroling-shell-v1';
-self.oninstall = e => e.waitUntil(caches.open(cache).then(c => c.addAll(['./', 'index.html', 'style.css', 'app.js', 'core.mjs', 'manifest.webmanifest', 'icon.png', 'icon512.png'])));
-self.onactivate = e => e.waitUntil((async () => {
-  for (const key of await caches.keys())
-    if (key.startsWith('astroling-shell-') && key !== cache) await caches.delete(key);
-  await clients.claim()
-})());
-self.onfetch = e => {
-  if (e.request.method === 'GET' && new URL(e.request.url).origin === location.origin) e.respondWith(caches.open(cache).then(async c => (await c.match(e.request)) || fetch(e.request)))
-}
+const cache = 'astroling-shell-v2'
+const assets = [
+  './', 'index.html', 'style.css', 'app.js', 'core.mjs',
+  'manifest.webmanifest', 'icon.png?v=2', 'icon512.png?v=2',
+  'apple-touch-icon.png?v=2', 'favicon.png?v=2'
+]
+
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const store = await caches.open(cache)
+    await store.addAll(assets.map(url => new Request(url, {cache: 'reload'})))
+    await self.skipWaiting()
+  })())
+})
+
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) {
+      if (key.startsWith('astroling-shell-') && key !== cache) await caches.delete(key)
+    }
+    await clients.claim()
+  })())
+})
+
+self.addEventListener('fetch', event => {
+  const request = event.request
+  if (request.method === 'GET' && new URL(request.url).origin === location.origin) {
+    event.respondWith((async () => {
+      const store = await caches.open(cache)
+      const cached = await store.match(request)
+      if (cached) return cached
+      if (request.mode === 'navigate' && new URL(request.url).pathname === new URL(self.registration.scope).pathname) {
+        return await store.match('./') || fetch(request)
+      }
+      return fetch(request)
+    })())
+  }
+})
