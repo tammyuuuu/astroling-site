@@ -107,7 +107,6 @@ function nav(p) {
 }
 $('nav').innerHTML = labels.map((t, i) => '<button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="' + paths[i] + '"/></svg>' + t + '</button>').join('')
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => nav(b.textContent));
-on('settings', () => nav('设置'))
 
 function home() {
   const checks = s.events.filter(e => e.mode === '陌生验证'),
@@ -117,7 +116,9 @@ function home() {
     }, {}),
     rates = Object.values(days).map(d => 100 * d.filter(e => e.ok).length / d.length),
     pts = rates.map((r, i) => [4 + 290 * i / Math.max(1, rates.length - 1), 63 - .58 * r])
-  app.innerHTML = title('学习概览') + card('<h2>陌生材料理解率</h2><small>自评 · 按验证日期汇总</small><strong class="num">' + (rates.length ? Math.round(rates.at(-1)) + '%' : '—') + '</strong>' + (pts.length ? '<svg class="trend" viewBox="0 0 300 70"><polyline fill="none" stroke-width="3" points="' + pts.join(' ') + '"/>' + pts.map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="3"/>').join('') + '</svg><small>' + esc(Object.keys(days)[0]) + ' 至 ' + esc(Object.keys(days).at(-1)) + '</small>' : '<p class="muted">完成首次陌生片段验证后，这里会显示你的趋势。</p>')) + btn('go', '开始学习', 'primary') + '<div class="grid">' + ['听力', '口语'].map((t, i) => '<section class="card accent ' + (i ? 'sand' : '') + '"><h2>' + t + '资产</h2><strong class="num">' + Object.values(s.assets).filter(a => a.channel === t && a.state === '有效资产').length + '</strong><small>有效词汇与表达</small></section>').join('') + '</div>' + card('<h2>高频词汇覆盖率</h2>听力　待计算<br>口语　待计算<p class="muted">尚未配置可靠的高频词表。</p>');
+  app.innerHTML = '<div class="page-heading">' + title('学习概览') +
+    '<button id="settings" class="icon-button" aria-label="设置"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.8v2.9l1.8 1.8-2 3.4-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.4 1.8-1.8v-2.9L3.1 8.8l2-3.4 2.3 1.1 2-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>' + card('<h2>陌生材料理解率</h2><small>自评 · 按验证日期汇总</small><strong class="num">' + (rates.length ? Math.round(rates.at(-1)) + '%' : '—') + '</strong>' + (pts.length ? '<svg class="trend" viewBox="0 0 300 70"><polyline fill="none" stroke-width="3" points="' + pts.join(' ') + '"/>' + pts.map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="3"/>').join('') + '</svg><small>' + esc(Object.keys(days)[0]) + ' 至 ' + esc(Object.keys(days).at(-1)) + '</small>' : '<p class="muted">完成首次陌生片段验证后，这里会显示你的趋势。</p>')) + btn('go', '开始学习', 'primary') + '<div class="grid">' + ['听力', '口语'].map((t, i) => '<section class="card accent ' + (i ? 'sand' : '') + '"><h2>' + t + '资产</h2><strong class="num">' + Object.values(s.assets).filter(a => a.channel === t && a.state === '有效资产').length + '</strong><small>有效词汇与表达</small></section>').join('') + '</div>' + card('<h2>高频词汇覆盖率</h2>听力　待计算<br>口语　待计算<p class="muted">尚未配置可靠的高频词表。</p>');
+  on('settings', () => nav('设置'));
   on('go', () => nav('训练'))
 }
 

@@ -1,8 +1,8 @@
-const cache = 'astroling-shell-v3'
+const cache = 'astroling-shell-v4'
 const assets = [
   './', 'index.html', 'style.css', 'app.js', 'core.mjs',
-  'manifest.webmanifest', 'icon.png?v=2', 'icon512.png?v=2',
-  'apple-touch-icon.png?v=2', 'favicon.png?v=2'
+  'manifest.webmanifest', 'icon.png?v=3', 'icon512.png?v=3',
+  'apple-touch-icon.png?v=3', 'favicon.png?v=3'
 ]
 
 self.addEventListener('install', event => {
