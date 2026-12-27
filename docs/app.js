@@ -12,7 +12,9 @@ import {
   sentenceProgress,
   nextStudyItem,
   studyItems,
-  studySeries
+  studySeries,
+  improveWords,
+  wordMeaning
 } from './core.mjs'
 const $ = s => document.querySelector(s),
   app = $('#app'),
@@ -94,6 +96,10 @@ function migrateBook(book) {
   if (!Array.isArray(book.reviewQueue)) { book.reviewQueue = []; changed = true }
   for (const m of book.materials) if (!m.folder) { m.folder = book.folders[0].id; changed = true }
   if (!book.folders.some(f => f.id === book.activeFolder)) { book.activeFolder = book.folders[0].id; changed = true }
+  for (const m of book.materials) for (const c of m.cues) {
+    const improved = improveWords(c.words)
+    if (JSON.stringify(improved) !== JSON.stringify(c.words)) { c.words = improved; changed = true }
+  }
   return changed
 }
 if (migrateBook(s)) await save(s)
@@ -606,8 +612,33 @@ async function showStudyItem(item) {
     await save(n)
     v.pause(); v.currentTime = (c.start + c.end) / 2
     mask.checked = false; $('.submask').hidden = true
-    task.innerHTML = '<h2>没听懂，多来几遍</h2><p lang="ja">' + esc(c.text) + '</p><p class="muted">' + esc(c.zh) + '</p><div class="peers">' + btn('replay', '再听一遍') + '</div>'
-    on('replay', () => { v.currentTime = c.start; ask(); return v.play() })
+    const words = c.words
+    task.innerHTML = '<h2>选择没听懂的词</h2><div class="tokens" lang="ja">' + selectableSubtitle(c) + '</div><p id="defs"></p><details><summary>查看整句翻译</summary>' + esc(c.zh || '素材包未附译文。若影片带双语硬字幕，可重播查看画面中的中文。') + '</details>' + btn('savewords', '确认并继续', 'primary') + btn('sentence', '单词都认识，但整句没听懂')
+    $('#savewords').disabled = true
+    words.forEach((w, i) => on('w' + i, e => {
+      if (selected.has(w.lemma)) selected.delete(w.lemma)
+      else selected.add(w.lemma)
+      words.forEach((v, k) => {
+        const active = selected.has(v.lemma)
+        $('#w' + k).classList.toggle('active', active)
+        $('#w' + k).setAttribute('aria-pressed', active)
+      })
+      $('#savewords').disabled = !selected.size
+      $('#defs').textContent = words.filter(v => selected.has(v.lemma)).map(v => v.form + ' · ' + (v.reading || '未附读音') + ' · ' + (wordMeaning(v) || '未附释义')).join('　')
+    }))
+    const retry = () => {
+      task.innerHTML = '<h2>没听懂，多来几遍</h2><p lang="ja">' + esc(c.text) + '</p><p class="muted">' + esc(c.zh) + '</p><div class="peers">' + btn('replay', '再听一遍') + '</div>'
+      on('replay', () => { v.currentTime = c.start; ask(); return v.play() })
+    }
+    on('savewords', async () => {
+      if (!selected.size) throw Error('请先选择词汇')
+      const n2 = structuredClone(s)
+      for (const lemma of selected) asset(n2, lemma, '听力', '失败', item.id)
+      await save(n2)
+      selected.clear()
+      retry()
+    })
+    on('sentence', () => { selected.clear(); retry() })
   }
   const shadow = () => {
     task.innerHTML = '<h2>跟读一遍</h2><p lang="ja">' + esc(c.text) + '</p><p class="muted">' + esc(c.zh) + '</p><div class="peers">' + btn('shadowed', '已跟读一遍', 'primary') + btn('listen', '再听一遍') + '</div>'
@@ -786,7 +817,7 @@ async function round(benchmark = false) {
         $('#w' + k).setAttribute('aria-pressed', active)
       })
       $('#savewords').disabled = !selected.size
-      $('#defs').textContent = c.words.filter(v => selected.has(v.lemma)).map(v => v.form + ' · ' + (v.reading || '未附读音') + ' · ' + (v.meaning || '未附释义')).join('　')
+      $('#defs').textContent = c.words.filter(v => selected.has(v.lemma)).map(v => v.form + ' · ' + (v.reading || '未附读音') + ' · ' + (wordMeaning(v) || '未附释义')).join('　')
     }));
     on('savewords', () => {
       if (!selected.size) throw Error('请先选择词汇');
