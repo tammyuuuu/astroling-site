@@ -197,7 +197,7 @@ function japanese() {
     '<div class="hero-head"><div><small>当前素材库</small><h2>' + esc(folder.name) + '</h2></div><div class="hero-percent"><strong>' + prog.percent + '%</strong><small>已学会</small></div></div>' +
     '<div class="hero-meta">已自动匹配 <b>' + materials.length + '</b> 个素材 · 共 ' + prog.total + ' 句台词 · 已学会 ' + prog.learned + ' / ' + prog.total + ' 句</div>' +
     '<progress aria-label="' + esc(folder.name) + '学习进度" max="' + (prog.total || 1) + '" value="' + prog.learned + '"></progress>' +
-    (materials.length ? '<ul class="hero-materials">' + materials.map(m => '<li><span class="hero-material-name">' + esc(m.name) + '</span><small>' + m.cues.length + ' 句</small></li>').join('') + '</ul>' : '<p class="muted folder-hero-empty">这个素材库还没有素材，去素材库导入后会自动匹配。</p>') +
+    (materials.length ? '' : '<p class="muted folder-hero-empty">这个素材库还没有素材，去素材库导入后会自动匹配。</p>') +
     '</section>' : ''
   const rangeButtons = ['全部', '15天', '7天'].map(r => '<button type="button" class="chart-range' + (chartRange === r ? ' active' : '') + '" data-range="' + r + '" aria-pressed="' + (chartRange === r) + '">' + r + '</button>').join('')
   const rangeNote = series.mode === 'month' ? '按 12 个月聚合 · 每月均值（日均）' : chartRange === '全部' ? '全部学习记录 · 每日' : chartRange === '15天' ? '近 15 天 · 每日' : '近 7 天 · 每日'
