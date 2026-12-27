@@ -1,10 +1,14 @@
 export const fresh = () => ({
   version: 1,
+  folders: [{id: 'kaguya', name: 'kaguya'}],
+  activeFolder: 'kaguya',
   materials: [],
   events: [],
   assets: {},
   ledger: [],
-  lock: ''
+  lock: '',
+  learned: {},
+  reviewQueue: []
 })
 export function words(text) {
   const parts = typeof Intl.Segmenter === 'function' ? [...new Intl.Segmenter('ja', {
@@ -192,4 +196,107 @@ export function learningOverview(book, now = new Date()) {
   const all = [...words.values()]
   return {all, completed, understood, newWords: all.filter(w => new Date(w.first).toDateString() === today).length,
     mastered: all.filter(w => w.mastered).length}
+}
+
+export function studyItems(book, materials = book.materials) {
+  return materials.flatMap(m => m.cues.map((c, i) => ({id: m.id + '/' + i, m, c, i}))
+    .sort((a, b) => a.c.start - b.c.start || a.i - b.i))
+}
+export function sentenceProgress(book, materials = book.materials) {
+  const ids = materials.flatMap(m => m.cues.map((c, i) => m.id + '/' + i))
+  const learned = ids.filter(id => book.learned?.[id]).length
+  return {learned, total: ids.length, percent: ids.length ? Math.round(learned / ids.length * 1000) / 10 : 0}
+}
+export function nextStudyItem(book, materials = book.materials) {
+  const items = studyItems(book, materials)
+  const queued = new Set((book.reviewQueue || []).filter(id => book.learned?.[id]))
+  const review = items.find(item => queued.has(item.id))
+  if (review) return {...review, review: true}
+  return items.find(item => !book.learned?.[item.id]) || null
+}
+export function dailyStudy(book, days = 7, now = new Date()) {
+  const rows = []
+  const byDate = new Map()
+  for (let i = days - 1; i >= 0; i--) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
+    const row = {
+      date: date.toDateString(),
+      label: (date.getMonth() + 1) + '/' + date.getDate(),
+      words: 0,
+      sentences: 0
+    }
+    rows.push(row)
+    byDate.set(row.date, row)
+  }
+  const wordSets = new Map(rows.map(r => [r.date, new Set()]))
+  const sentenceSets = new Map(rows.map(r => [r.date, new Set()]))
+  for (const event of book.events || []) {
+    const key = new Date(event.time).toDateString()
+    if (!byDate.has(key)) continue
+    const learned = event.learned === true || event.mode === '句子学习' || event.mode === '复习'
+    if (learned || (event.mode === '听力理解' && event.ok)) {
+      for (const lemma of event.lemmas || []) wordSets.get(key).add(lemma)
+      if (event.id) sentenceSets.get(key).add(event.id)
+    }
+  }
+  for (const [id, record] of Object.entries(book.learned || {})) {
+    const key = new Date(record?.time).toDateString()
+    if (byDate.has(key)) sentenceSets.get(key).add(id)
+  }
+  for (const row of rows) {
+    row.words = wordSets.get(row.date).size
+    row.sentences = sentenceSets.get(row.date).size
+  }
+  return rows
+}
+
+export function monthlyStudy(book, months = 12, now = new Date()) {
+  const buckets = []
+  for (let i = months - 1; i >= 0; i--) {
+    const date = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    buckets.push({
+      year: date.getFullYear(),
+      month: date.getMonth(),
+      label: String(date.getFullYear()).slice(-2) + '/' + (date.getMonth() + 1),
+      words: 0,
+      sentences: 0,
+      wordTotal: 0,
+      sentenceTotal: 0,
+      days: 0
+    })
+  }
+  const start = new Date(buckets[0].year, buckets[0].month, 1)
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const span = Math.max(1, Math.round((today - start) / 86400000) + 1)
+  const lookup = new Map(buckets.map(b => [b.year + '-' + b.month, b]))
+  for (const day of dailyStudy(book, span, now)) {
+    const date = new Date(day.date), bucket = lookup.get(date.getFullYear() + '-' + date.getMonth())
+    if (!bucket) continue
+    bucket.wordTotal += day.words
+    bucket.sentenceTotal += day.sentences
+  }
+  for (const bucket of buckets) {
+    const lastDay = bucket.year === now.getFullYear() && bucket.month === now.getMonth()
+      ? now.getDate()
+      : new Date(bucket.year, bucket.month + 1, 0).getDate()
+    bucket.days = Math.max(1, lastDay)
+    bucket.words = Math.round(bucket.wordTotal / bucket.days * 10) / 10
+    bucket.sentences = Math.round(bucket.sentenceTotal / bucket.days * 10) / 10
+  }
+  return buckets
+}
+
+export function studySeries(book, range = '7天', now = new Date()) {
+  if (range === '15天') return {mode: 'day', rows: dailyStudy(book, 15, now)}
+  if (range !== '全部') return {mode: 'day', rows: dailyStudy(book, 7, now)}
+  const times = (book.events || []).map(e => e.time)
+    .concat(Object.values(book.learned || {}).map(record => record?.time))
+    .filter(Number.isFinite)
+  if (!times.length) return {mode: 'day', rows: dailyStudy(book, 7, now)}
+  const first = new Date(Math.min(...times))
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const start = new Date(first.getFullYear(), first.getMonth(), first.getDate())
+  const span = Math.round((today - start) / 86400000) + 1
+  if (span > 31) return {mode: 'month', rows: monthlyStudy(book, 12, now)}
+  return {mode: 'day', rows: dailyStudy(book, Math.max(1, span), now)}
 }

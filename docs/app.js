@@ -8,7 +8,11 @@ import {
   roundSizes,
   roundSize,
   isShadowingTurn,
-  learningOverview
+  learningOverview,
+  sentenceProgress,
+  nextStudyItem,
+  studyItems,
+  studySeries
 } from './core.mjs'
 const $ = s => document.querySelector(s),
   app = $('#app'),
@@ -21,7 +25,7 @@ const $ = s => document.querySelector(s),
   } [x]))
 const btn = (id, t, cls = '') => '<button id="' + id + '" class="' + cls + '">' + t + '</button>',
   card = t => '<section class="card">' + t + '</section>',
-  title = t => '<h1>' + t + '</h1>'
+  title = (t, back = '日语', extra = '') => '<div class="page-heading subpage-head"><button type="button" class="back-button" data-back="' + esc(back) + '" aria-label="返回" title="返回"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg><span>返回</span></button><h1>' + t + '</h1>' + extra + '</div>'
 const on = (id, fn) => document.getElementById(id)?.addEventListener('click', async e => {
   try {
     await fn(e)
@@ -80,11 +84,25 @@ async function save(next, media) {
   });
   s = next
 }
-let page = '首页',
+function migrateBook(book) {
+  let changed = false
+  if (!Array.isArray(book.folders) || !book.folders.length) {
+    book.folders = [{id: 'kaguya', name: 'kaguya'}];
+    changed = true
+  }
+  if (!book.learned) { book.learned = {}; changed = true }
+  if (!Array.isArray(book.reviewQueue)) { book.reviewQueue = []; changed = true }
+  for (const m of book.materials) if (!m.folder) { m.folder = book.folders[0].id; changed = true }
+  if (!book.folders.some(f => f.id === book.activeFolder)) { book.activeFolder = book.folders[0].id; changed = true }
+  return changed
+}
+if (migrateBook(s)) await save(s)
+let page = '日语',
   current, mode, selected = new Set(),
   url, activeRound, epoch = 0
-const labels = ['首页', '训练', '素材', '词汇'],
-  paths = ['M3 10 12 3l9 7v11H3z M9 21v-8h6v8', 'M4 4h16v16H4z M10 8l6 4-6 4z', 'M2 6h8l2 3h10v11H2z', 'M3 4h8l1 2 1-2h8v15h-8l-1 2-1-2H3z']
+let expandedFolders = new Set()
+let chartRange = '7天'
+const navTabs = ['日语', '法语']
 
 function cleanup() {
   epoch++;
@@ -98,9 +116,11 @@ function nav(p) {
   activeRound = null;
   page = p;
   current = null;
-  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.textContent === p));
+  const tab = p === '法语' ? '法语' : '日语';
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab));
   ({
-    首页: home,
+    日语: japanese,
+    法语: french,
     训练: training,
     素材: library,
     词汇: vocabulary,
@@ -108,33 +128,157 @@ function nav(p) {
   })[p]();
   scrollTo(0, 0)
 }
-$('nav').innerHTML = labels.map((t, i) => '<button><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="' + paths[i] + '"/></svg>' + t + '</button>').join('')
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => nav(b.textContent));
+$('nav').innerHTML = navTabs.map(name => '<button type="button" data-tab="' + name + '">' + name + '</button>').join('')
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => nav(b.dataset.tab));
 
-function home() {
-  const stats = learningOverview(s)
-  const checks = s.events.filter(e => e.mode === '陌生验证'),
-    days = Object.groupBy ? Object.groupBy(checks, e => new Date(e.time).toLocaleDateString()) : checks.reduce((a, e) => {
-      (a[new Date(e.time).toLocaleDateString()] ??= []).push(e);
-      return a
-    }, {}),
-    rates = Object.values(days).map(d => 100 * d.filter(e => e.ok).length / d.length),
-    pts = rates.map((r, i) => [4 + 290 * i / Math.max(1, rates.length - 1), 63 - .58 * r])
-  app.innerHTML = '<div class="page-heading">' + title('学习概览') +
-    '<button id="settings" class="icon-button" aria-label="设置"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.8v2.9l1.8 1.8-2 3.4-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.4 1.8-1.8v-2.9L3.1 8.8l2-3.4 2.3 1.1 2-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg></button></div>' + card('<h2>陌生材料理解率</h2><small>自评 · 按验证日期汇总</small><strong class="num">' + (rates.length ? Math.round(rates.at(-1)) + '%' : '—') + '</strong>' + (pts.length ? '<svg class="trend" viewBox="0 0 300 70"><polyline fill="none" stroke-width="3" points="' + pts.join(' ') + '"/>' + pts.map(([x, y]) => '<circle cx="' + x + '" cy="' + y + '" r="3"/>').join('') + '</svg><small>' + esc(Object.keys(days)[0]) + ' 至 ' + esc(Object.keys(days).at(-1)) + '</small>' : '<p class="muted">完成首次陌生片段验证后，这里会显示你的趋势。</p>')) + btn('go', '开始学习', 'primary') + card('<h2>今日学习</h2><div class="daily">' +
-    [['完成题数', stats.completed], ['独立听懂', stats.understood], ['新接触词汇', stats.newWords]].map(([label,value]) =>
-      '<div><strong>'+value+'</strong><small>'+label+'</small></div>').join('')+'</div>') +
-    '<div class="grid">' + [['学习中词汇', stats.all.length-stats.mastered], ['已掌握词汇', stats.mastered]].map(([label,value]) =>
-      card('<h2>'+label+'</h2><strong class="num">'+value+'</strong>')).join('') + '</div>' + card('<h2>高频词汇覆盖率</h2>听力　待计算<br>口语　待计算<p class="muted">尚未配置可靠的高频词表。</p>');
-  on('settings', () => nav('设置'));
-  on('go', () => nav('训练'))
+function goBack() {
+  const target = document.querySelector('[data-back]')?.dataset.back
+  if (target) nav(target)
+}
+
+document.addEventListener('click', e => {
+  const button = e.target.closest?.('[data-back]')
+  if (button) nav(button.dataset.back)
+});
+
+let swipeStart = null
+document.addEventListener('touchstart', e => {
+  if (e.touches.length !== 1 || page === '日语' || page === '法语' || e.touches[0].clientX > 36) return
+  swipeStart = {x: e.touches[0].clientX, y: e.touches[0].clientY}
+}, {passive: true})
+document.addEventListener('touchmove', e => {
+  if (!swipeStart) return
+  const touch = e.touches[0], dx = touch.clientX - swipeStart.x, dy = touch.clientY - swipeStart.y
+  if (dx > 10 && Math.abs(dy) < 60) e.preventDefault()
+}, {passive: false})
+document.addEventListener('touchend', e => {
+  if (!swipeStart) return
+  const touch = e.changedTouches[0], dx = touch.clientX - swipeStart.x, dy = touch.clientY - swipeStart.y
+  swipeStart = null
+  if (dx > 60 && Math.abs(dy) < 60) goBack()
+}, {passive: true})
+document.addEventListener('touchcancel', () => { swipeStart = null })
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && page !== '日语' && page !== '法语') goBack() })
+
+function activeFolder() {
+  return s.folders.find(f => f.id === s.activeFolder) || s.folders[0] || null
+}
+
+function folderMaterials(folder) {
+  return folder ? s.materials.filter(m => m.folder === folder.id) : []
+}
+
+function studyChart(series) {
+  const days = series.rows
+  const W = 320, H = 132, left = 24, top = 10, right = 8, bottom = 20
+  const max = Math.max(1, ...days.map(d => Math.max(d.words, d.sentences)))
+  const maxText = max % 1 ? max.toFixed(1) : String(max)
+  const plotW = W - left - right, plotH = H - top - bottom
+  const x = i => left + plotW * i / Math.max(1, days.length - 1)
+  const y = v => top + plotH * (1 - v / max)
+  const points = key => days.map((d, i) => x(i).toFixed(1) + ',' + y(d[key]).toFixed(1)).join(' ')
+  const dots = key => days.map((d, i) => '<circle class="' + key + '" cx="' + x(i).toFixed(1) + '" cy="' + y(d[key]).toFixed(1) + '" r="2.4"/>').join('')
+  const grid = [0, .5, 1].map(f => '<line class="chart-grid" x1="' + left + '" x2="' + (W - right) + '" y1="' + (top + plotH * f).toFixed(1) + '" y2="' + (top + plotH * f).toFixed(1) + '"/>').join('')
+  const tickIdx = days.length <= 7 ? null : new Set([0, days.length - 1].concat([1, 2, 3, 4].map(k => Math.round(k * (days.length - 1) / 5))))
+  return '<svg class="study-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + (series.mode === 'month' ? '近 12 个月每月日均学习单词数与句子数折线图' : '每日学习单词数与句子数折线图') + '">' + grid +
+    '<text class="chart-tick" x="' + (left - 4) + '" y="' + (top + 4) + '" text-anchor="end">' + maxText + '</text>' +
+    '<text class="chart-tick" x="' + (left - 4) + '" y="' + (top + plotH + 3) + '" text-anchor="end">0</text>' +
+    '<polyline class="chart-line words" points="' + points('words') + '"/>' +
+    '<polyline class="chart-line sentences" points="' + points('sentences') + '"/>' +
+    dots('words') + dots('sentences') +
+    days.map((d, i) => (!tickIdx || tickIdx.has(i)) ? '<text class="chart-x" x="' + x(i).toFixed(1) + '" y="' + (H - 3) + '" text-anchor="' + (i === 0 ? 'start' : i === days.length - 1 ? 'end' : 'middle') + '">' + d.label + '</text>' : '').join('') +
+    '</svg>'
+}
+
+function japanese() {
+  const stats = learningOverview(s), folder = activeFolder(), materials = folderMaterials(folder), prog = sentenceProgress(s, materials), series = studySeries(s, chartRange)
+  const gear = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.1 2 3.4-1.8 1.8v2.9l1.8 1.8-2 3.4-2.3-1.1-2 .9L14 21h-4l-.6-2.5-2-.9-2.3 1.1-2-3.4 1.8-1.8v-2.9L3.1 8.8l2-3.4 2.3 1.1 2-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg>'
+  const hero = folder ? '<section class="folder-hero" aria-label="当前素材库">' +
+    '<div class="hero-head"><div><small>当前素材库</small><h2>' + esc(folder.name) + '</h2></div><div class="hero-percent"><strong>' + prog.percent + '%</strong><small>已学会</small></div></div>' +
+    '<div class="hero-meta">已自动匹配 <b>' + materials.length + '</b> 个素材 · 共 ' + prog.total + ' 句台词 · 已学会 ' + prog.learned + ' / ' + prog.total + ' 句</div>' +
+    '<progress aria-label="' + esc(folder.name) + '学习进度" max="' + (prog.total || 1) + '" value="' + prog.learned + '"></progress>' +
+    (materials.length ? '<ul class="hero-materials">' + materials.map(m => '<li><span class="hero-material-name">' + esc(m.name) + '</span><small>' + m.cues.length + ' 句</small></li>').join('') + '</ul>' : '<p class="muted folder-hero-empty">这个素材库还没有素材，去素材库导入后会自动匹配。</p>') +
+    '</section>' : ''
+  const rangeButtons = ['全部', '15天', '7天'].map(r => '<button type="button" class="chart-range' + (chartRange === r ? ' active' : '') + '" data-range="' + r + '" aria-pressed="' + (chartRange === r) + '">' + r + '</button>').join('')
+  const rangeNote = series.mode === 'month' ? '按 12 个月聚合 · 每月均值（日均）' : chartRange === '全部' ? '全部学习记录 · 每日' : chartRange === '15天' ? '近 15 天 · 每日' : '近 7 天 · 每日'
+  app.innerHTML =
+    '<div class="page-heading home-heading"><div><h1>Astroling</h1><p class="overview-line">今日完成 <b>' + stats.completed + '</b> 题 · 独立听懂 <b>' + stats.understood + '</b> 句 · 新接触词汇 <b>' + stats.newWords + '</b></p></div>' +
+    '<button id="settings" class="icon-button" aria-label="设置" title="设置">' + gear + '</button></div>' +
+    hero + '<button id="start" class="primary start-button" aria-label="开始学习，直接进入训练" title="直接进入训练">开始学习</button>' +
+    '<div class="quick-cards">' +
+    '<button type="button" class="quick-card" id="go-library"><span class="quick-card-text"><strong>素材库</strong><small>' + s.materials.length + ' 个素材</small></span><span class="quick-arrow" aria-hidden="true">›</span></button>' +
+    '<button type="button" class="quick-card" id="go-vocab"><span class="quick-card-text"><strong>词汇</strong><small>' + stats.all.length + ' 个词汇</small></span><span class="quick-arrow" aria-hidden="true">›</span></button>' +
+    '</div>' +
+    '<section class="card study-progress"><div class="chart-head"><div class="chart-title"><h2>学习进度</h2><div class="chart-legend"><span><i class="legend legend-words"></i>单词</span><span><i class="legend legend-sentences"></i>句子</span></div></div>' +
+    '<div class="chart-ranges" role="group" aria-label="学习进度时间范围">' + rangeButtons + '</div></div>' +
+    '<p class="chart-note">' + rangeNote + '</p>' +
+    studyChart(series) + (series.rows.some(d => d.words || d.sentences) ? '' : '<p class="muted chart-empty">完成一次学习后，这里会显示每天学会的单词和句子。</p>') +
+    '</section>'
+  on('settings', () => nav('设置'))
+  document.querySelectorAll('.chart-range').forEach(b => b.onclick = () => {
+    chartRange = b.dataset.range
+    japanese()
+  })
+  on('start', startStudy)
+  on('go-library', () => nav('素材'))
+  on('go-vocab', () => nav('词汇'))
+}
+
+async function startStudy() {
+  const materials = folderMaterials(activeFolder())
+  if (!materials.length) return msg('这个素材库还没有素材，先去素材库导入')
+  const next = nextStudyItem(s, materials)
+  if (!next) return msg('这个素材库的句子都学会啦')
+  await showStudyItem(next)
+}
+
+function french() {
+  app.innerHTML = '<div class="page-heading"><h1>法语</h1></div>' +
+    '<section class="card french-placeholder"><span class="french-badge" aria-hidden="true">FR</span><h2>待开发</h2><p class="muted">法语学习页面正在开发中。</p></section>'
 }
 
 function library() {
-  app.innerHTML = title('素材库') + card('<h2>导入影视素材</h2><label>选择视频和学习包<input id="movie" type="file" multiple></label><small>在“文件”中选择一部视频及配套 JSON、SRT 或 VTT，也可分两次选择。</small><p id="picked" role="status"></p>' + btn('add', '解析并保存', 'primary') + '<small>文件仅保存在本机。大文件建议使用电脑工具分段。</small>') + s.materials.map((m, i) => card('<h2>' + esc(m.name) + '</h2><p>' + m.cues.length + ' 条台词 · ' + (m.available ? '已就绪' : '缺少视频') + ' · ' + (m.size / 1e6).toFixed(1) + ' MB</p><small>已接触 ' + new Set(s.events.filter(e => e.id.startsWith(m.id + '/')).map(e => e.id)).size + ' 条 · 平均句长 ' + Math.round(m.cues.reduce((n, c) => n + c.words.length, 0) / m.cues.length) + ' 词</small><p>' + btn('edit' + i, '编辑字幕') + ' ' + (m.available ? btn('del' + i, '移除视频') : '<label>重新关联原视频<input type="file" id="attach' + i + '" accept="video/*"></label>') + '</p>')).join('')
+  const actionIcon = body => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>'
+  const editIcon = actionIcon('<path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17v3Z"/><path d="m13.5 6.5 3 3"/>')
+  const trashIcon = actionIcon('<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="m6 7 1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/>')
+  const dragIcon = actionIcon('<g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/></g>')
+  const rowFor = (m, i) => {
+    const touched = new Set(s.events.filter(e => e.id.startsWith(m.id + '/')).map(e => e.id)).size
+    const average = Math.round(m.cues.reduce((n, c) => n + c.words.length, 0) / m.cues.length)
+    const prog = sentenceProgress(s, [m])
+    const meta = m.cues.length + ' 条台词 · 已学会 ' + prog.learned + ' / ' + prog.total + ' 句 · ' + prog.percent + '% · ' + (m.available ? '已就绪' : '缺少视频') + ' · ' + (m.size / 1e6).toFixed(1) + ' MB · 已接触 ' + touched + ' 条 · 平均句长 ' + average + ' 词'
+    return '<article class="material-row" data-index="' + i + '">' +
+      '<div class="material-info"><span class="material-name">' + esc(m.name) + '</span><span class="material-meta">' + meta + '</span>' +
+      (m.available ? '' : '<label class="material-relink">重新关联原视频<input type="file" id="attach' + i + '" accept="video/*"></label>') + '</div>' +
+      '<div class="material-actions">' +
+      '<button type="button" class="icon-button material-action" id="edit' + i + '" aria-label="编辑字幕" title="编辑字幕">' + editIcon + '</button>' +
+      '<button type="button" class="icon-button material-action" id="del' + i + '" aria-label="移除视频" title="移除视频">' + trashIcon + '</button>' +
+      '<button type="button" class="icon-button material-action drag-handle" aria-label="拖拽排序" title="拖拽排序">' + dragIcon + '</button>' +
+      '</div></article>'
+  }
+  const folderCard = f => {
+    const entries = s.materials.map((m, i) => ({m, i})).filter(x => x.m.folder === f.id)
+    const prog = sentenceProgress(s, entries.map(x => x.m))
+    const open = expandedFolders.has(f.id)
+    return '<section class="folder-card' + (open ? ' open' : '') + '" data-folder="' + esc(f.id) + '">' +
+      '<div class="folder-head" role="button" tabindex="0" aria-expanded="' + open + '">' +
+      '<div class="folder-title"><h2>' + esc(f.name) + '</h2><small>' + entries.length + ' 个素材 · 已学会 ' + prog.learned + ' / ' + prog.total + ' 句 · ' + prog.percent + '%</small></div>' +
+      '<div class="folder-progress"><progress aria-label="' + esc(f.name) + '学习进度" max="' + (prog.total || 1) + '" value="' + prog.learned + '"></progress><span>' + prog.percent + '%</span></div>' +
+      '<button type="button" class="icon-button folder-delete" data-delete-folder="' + esc(f.id) + '" aria-label="删除文件夹" title="删除文件夹">' + trashIcon + '</button>' +
+      '</div>' +
+      (open ? '<div class="folder-body">' + (entries.length ? '<div class="material-list" data-folder="' + esc(f.id) + '">' + entries.map(x => rowFor(x.m, x.i)).join('') + '</div>' : '<p class="muted folder-empty">还没有素材，把素材拖到这里。</p>') + '</div>' : '') +
+      '</section>'
+  }
+  const ungrouped = s.materials.map((m, i) => ({m, i})).filter(x => !s.folders.some(f => f.id === x.m.folder))
+  const folderChoices = s.folders.map(f => '<button type="button" class="existing-folder" data-folder="' + esc(f.id) + '">' + esc(f.name) + '</button>').join('')
+  const importCard = card('<h2>导入影视素材</h2><div class="import-pick"><input id="movie" type="file" multiple aria-label="选择视频和学习包"><small class="import-tip">在“文件”中选择一部视频及配套 JSON、SRT 或 VTT，也可分两次选择。</small></div><p id="picked" role="status"></p>' +
+    '<div class="import-actions"><button type="button" id="add" class="primary">解析并保存</button><button type="button" id="add-existing">添加到现有文件夹</button></div>' +
+    '<div id="existing-picker" class="existing-picker" hidden><small>选择要加入的现有文件夹</small><div class="existing-folders" role="group" aria-label="选择现有文件夹">' + (folderChoices || '<span class="muted">还没有现有文件夹</span>') + '</div></div>')
+  app.innerHTML = title('素材库', '日语', '<button type="button" class="head-action" id="new-folder">＋ 新建文件夹</button>') + importCard +
+    '<div class="folder-list">' + s.folders.map(folderCard).join('') + (ungrouped.length ? '<section class="folder-card open" data-folder="__ungrouped__"><div class="folder-head"><div class="folder-title"><h2>未分组</h2><small>' + ungrouped.length + ' 个素材</small></div></div><div class="folder-body"><div class="material-list" data-folder="__ungrouped__">' + ungrouped.map(x => rowFor(x.m, x.i)).join('') + '</div></div></section>' : '') + '</div>'
   let f, sub
-  const picker=$('#movie'), addButton=$('#add'), picked=$('#picked')
-  addButton.disabled=true
+  const picker=$('#movie'), addButton=$('#add'), addExisting=$('#add-existing'), picked=$('#picked')
+  addButton.disabled=true; addExisting.disabled=true
   picker.onchange=()=>{
     const files=Array.from(picker.files)
     const videos=files.filter(file=>file.type.startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(file.name))
@@ -144,11 +288,11 @@ function library() {
     f=videos[0] || f
     sub=packages[0] || sub
     picked.textContent=[f?.name || '待选视频',sub?.name || '待选学习包'].join(' · ')
-    addButton.disabled=!(f && sub)
+    addButton.disabled=!(f && sub); addExisting.disabled=!(f && sub)
   }
-  on('add', async e => {
-    const b=e.currentTarget;
+  const addAsset = async (b, folderId) => {
     if (!f || !sub) throw Error('请选择视频和对应字幕');
+    const label = b.textContent;
     b.disabled = true; picker.disabled=true; b.textContent='正在读取素材…';
     try {
       const estimate = await navigator.storage?.estimate?.();
@@ -169,25 +313,38 @@ function library() {
       } finally {
         URL.revokeObjectURL(u)
       }
-      const next = structuredClone(s),
-        id = crypto.randomUUID();
-      next.materials.push({
-        id,
-        name: f.name,
-        size: f.size,
-        cues,
-        available: true
-      });
+      const next = structuredClone(s);
+      const existing = next.materials.find(m => m.folder === folderId && m.name === f.name && m.size === f.size);
+      if (existing) {
+        existing.cues = cues;
+        existing.available = true;
+        await save(next, {id: existing.id, blob: f});
+        expandedFolders.add(folderId);
+        library();
+        msg('已添加到现有文件夹并关联原视频');
+        return
+      }
+      const id = crypto.randomUUID();
+      next.materials.push({id, name: f.name, size: f.size, cues, available: true, folder: folderId});
       b.textContent='正在保存到本机…';
-      await save(next, {
-        id,
-        blob: f
-      });
+      await save(next, {id, blob: f});
+      expandedFolders.add(folderId);
       library();
       msg('素材已加入训练池')
     } finally {
-      picker.disabled=false; b.textContent='解析并保存'; b.disabled = false
+      picker.disabled=false; b.textContent=label; b.disabled = false
     }
+  }
+  on('add', e => addAsset(e.currentTarget, s.folders[0]?.id || ''))
+  on('add-existing', () => {
+    if (!f || !sub) throw Error('请选择视频和对应字幕')
+    if (!s.folders.length) throw Error('还没有现有文件夹，请先新建文件夹')
+    const panel = $('#existing-picker')
+    panel.hidden = !panel.hidden
+    if (!panel.hidden) panel.scrollIntoView({block: 'nearest'})
+  })
+  document.querySelectorAll('.existing-folder').forEach(button => button.onclick = async e => {
+    try { await addAsset(e.currentTarget, button.dataset.folder) } catch (err) { msg(err.message) }
   })
   s.materials.forEach((m, i) => {
     on('del' + i, async () => {
@@ -217,14 +374,148 @@ function library() {
     };
     on('edit' + i, () => editor(i, 0))
   })
+  document.querySelectorAll('.folder-card[data-folder]:not([data-folder="__ungrouped__"])').forEach(card => {
+    const toggle = () => {
+      const id = card.dataset.folder
+      if (expandedFolders.has(id)) expandedFolders.delete(id)
+      else expandedFolders.add(id)
+      library()
+    }
+    const ignore = target => target.closest('.material-row, button, label, input')
+    card.onclick = e => { if (!ignore(e.target)) toggle() }
+    card.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && !ignore(e.target)) { e.preventDefault(); toggle() } }
+  })
+  document.querySelectorAll('.folder-delete').forEach(button => button.onclick = async e => {
+    e.stopPropagation()
+    try {
+      const id = button.dataset.deleteFolder
+      const target = s.folders.find(f => f.id === id)
+      if (!target) return
+      if (!confirm('删除文件夹「' + target.name + '」？其中的素材会移到未分组。')) return
+      const n = structuredClone(s)
+      n.folders = n.folders.filter(f => f.id !== id)
+      for (const m of n.materials) if (m.folder === id) m.folder = ''
+      if (n.activeFolder === id) n.activeFolder = n.folders[0]?.id || ''
+      await save(n)
+      expandedFolders.delete(id)
+      library()
+      msg('已删除文件夹「' + target.name + '」')
+    } catch (err) { msg(err.message) }
+  })
+  on('new-folder', async () => {
+    const name = prompt('新建文件夹名称')
+    if (name === null) return
+    const n = structuredClone(s), title = name.trim()
+    if (!title) return
+    if (n.folders.some(f => f.name === title)) throw Error('已有同名文件夹')
+    const id = 'folder-' + crypto.randomUUID()
+    n.folders.push({id, name: title})
+    await save(n)
+    expandedFolders.add(id)
+    library()
+    msg('已新建文件夹「' + title + '」')
+  })
+  document.querySelectorAll('.material-list').forEach(bindMaterialSort)
+}
+
+function bindMaterialSort(list) {
+  let drag = null
+  const folderId = list.dataset.folder
+  const saveOrder = async (before, order) => {
+    if (order.join(',') === before) return
+    try {
+      const n = structuredClone(s)
+      const slots = before.split(',').map(Number)
+      const items = n.materials.slice()
+      slots.forEach((slot, k) => { items[slot] = s.materials[order[k]] })
+      n.materials = items
+      await save(n)
+      library()
+      msg('素材顺序已调整')
+    } catch (err) {
+      msg(err.message)
+    }
+  }
+  list.addEventListener('pointerdown', e => {
+    const handle = e.target.closest?.('.drag-handle')
+    if (!handle) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    const row = handle.closest('.material-row')
+    drag = { row, handle, pointerId: e.pointerId, before: [...list.children].map(el => el.dataset.index).join(',') }
+    try { handle.setPointerCapture(e.pointerId) } catch {}
+    row.classList.add('dragging')
+    e.preventDefault()
+  })
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.pointerId) return
+    const row = drag.row
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.folder-card')
+    const target = over?.dataset.folder
+    if (target && target !== folderId) {
+      if (drag.dropFolder !== target) {
+        document.querySelectorAll('.folder-card.drop-target').forEach(el => el.classList.remove('drop-target'))
+        over.classList.add('drop-target')
+        drag.dropFolder = target
+      }
+      return
+    }
+    if (drag.dropFolder) {
+      document.querySelectorAll('.folder-card.drop-target').forEach(el => el.classList.remove('drop-target'))
+      drag.dropFolder = null
+    }
+    const rows = [...list.children].filter(el => el !== row)
+    const after = rows.find(el => e.clientY < el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2)
+    if (after ? row.nextElementSibling !== after : list.lastElementChild !== row) {
+      list.insertBefore(row, after || null)
+      try { drag.handle.setPointerCapture(e.pointerId) } catch {}
+    }
+  })
+  const finish = async e => {
+    if (!drag || e.pointerId !== drag.pointerId) return
+    const { row, handle, before, dropFolder } = drag
+    drag = null
+    row.classList.remove('dragging')
+    document.querySelectorAll('.folder-card.drop-target').forEach(el => el.classList.remove('drop-target'))
+    try { handle.releasePointerCapture(e.pointerId) } catch {}
+    if (dropFolder) {
+      const i = Number(row.dataset.index)
+      if (s.materials[i].folder === dropFolder) return
+      try {
+        const n = structuredClone(s)
+        const moved = n.materials.splice(i, 1)[0]
+        moved.folder = dropFolder
+        n.materials.push(moved)
+        await save(n)
+        if (dropFolder !== '__ungrouped__') expandedFolders.add(dropFolder)
+        library()
+        msg('已移到「' + (dropFolder === '__ungrouped__' ? '未分组' : s.folders.find(f => f.id === dropFolder)?.name || '') + '」')
+      } catch (err) {
+        msg(err.message)
+      }
+      return
+    }
+    await saveOrder(before, [...list.children].map(el => Number(el.dataset.index)))
+  }
+  document.addEventListener('pointerup', finish)
+  document.addEventListener('pointercancel', finish)
+  list.addEventListener('keydown', async e => {
+    const handle = e.target.closest?.('.drag-handle')
+    if (!handle || !['ArrowUp', 'ArrowDown'].includes(e.key)) return
+    e.preventDefault()
+    const row = handle.closest('.material-row')
+    const swap = e.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling
+    if (!swap) return
+    const before = [...list.children].map(el => el.dataset.index).join(',')
+    list.insertBefore(row, e.key === 'ArrowUp' ? swap : swap.nextElementSibling)
+    await saveOrder(before, [...list.children].map(el => Number(el.dataset.index)))
+  })
 }
 
 function editor(i, j) {
   const m = s.materials[i],
     c = m.cues[j];
-  app.innerHTML = title('编辑字幕') + card('<label>台词 <select id="cue">' + m.cues.map((cue, k) => '<option value="'+(k+1)+'" ' + (k === j ? 'selected' : '') + '>' + (k + 1) + ' · '+esc(cue.text.slice(0,16))+(cue.flagged?' · 待校对':'')+'</option>').join('') + '</select></label><label>日语<textarea id="ja">' + esc(c.text) + '</textarea></label><label>中文<textarea id="zh">' + esc(c.zh) + '</textarea></label><label><input type="checkbox" id="flag" '+(c.flagged?'checked':'')+'> 标记为待校对，暂停用于训练</label>' + btn('commit', '保存修改', 'primary') + btn('back', '返回素材'));
+  app.innerHTML = title('编辑字幕', '素材') + card('<label>台词 <select id="cue">' + m.cues.map((cue, k) => '<option value="'+(k+1)+'" ' + (k === j ? 'selected' : '') + '>' + (k + 1) + ' · '+esc(cue.text.slice(0,16))+(cue.flagged?' · 待校对':'')+'</option>').join('') + '</select></label><label>日语<textarea id="ja">' + esc(c.text) + '</textarea></label><label>中文<textarea id="zh">' + esc(c.zh) + '</textarea></label><label><input type="checkbox" id="flag" '+(c.flagged?'checked':'')+'> 标记为待校对，暂停用于训练</label>' + btn('commit', '保存修改', 'primary'));
   $('#cue').onchange = e => editor(i, +e.target.value - 1);
-  on('back', library);
   on('commit', async () => {
     const n = structuredClone(s),
       c = n.materials[i].cues[j],
@@ -245,16 +536,104 @@ function editor(i, j) {
 }
 
 function training() {
-  const options = s.materials.filter(m => m.available);
-  app.innerHTML = title('训练') + card('<h2>影视片段练习</h2>' + (options.length ? '<label>素材范围 <select id="lock"><option value="">全部素材</option>' + options.map(m => '<option value="' + esc(m.id) + '" ' + (s.lock === m.id ? 'selected' : '') + '>' + esc(m.name) + '</option>').join('') + '</select></label>' + btn('start', '进入训练', 'primary') : '<p>先导入一段有日语台词的影视素材。</p>' + btn('open', '前往素材库', 'primary')));
+  const materials = folderMaterials(activeFolder())
+  const prog = sentenceProgress(s, materials)
+  const next = nextStudyItem(s, materials)
+  let body
+  if (!materials.length) body = '<p>先导入一段有日语台词的影视素材。</p>' + btn('open', '前往素材库', 'primary')
+  else if (!next) body = '<p>全部句子都学会啦！已学会 ' + prog.learned + ' / ' + prog.total + ' 句 · ' + prog.percent + '%</p>'
+  else body = '<p>' + (next.review ? '复习之前没听懂的句子' : '下一句：' + esc(next.m.name) + ' 第 ' + (next.i + 1) + ' / ' + next.m.cues.length + ' 句') + '</p>' +
+    '<p>已学会 ' + prog.learned + ' / ' + prog.total + ' 句 · ' + prog.percent + '%</p>' +
+    '<div class="round-progress"><progress aria-label="学习进度" max="' + (prog.total || 1) + '" value="' + prog.learned + '"></progress></div>' +
+    btn('start', '开始学习', 'primary')
+  app.innerHTML = title('训练') + card('<h2>按顺序学习</h2>' + body)
   on('open', () => nav('素材'));
-  on('start', async () => {
-    const n = structuredClone(s);
-    n.lock = $('#lock').value;
-    const stamp = epoch;
-    await save(n);
-    if (stamp === epoch) await startRound()
-  })
+  on('start', () => { const item = nextStudyItem(s, materials); if (item) showStudyItem(item) })
+}
+
+let seqBusy = false
+
+async function showStudyItem(item) {
+  cleanup()
+  selected.clear()
+  current = item
+  const {c, m, i} = item
+  const stamp = epoch
+  const blob = await read('media', m.id)
+  if (stamp !== epoch) return
+  if (!blob) throw Error('视频缺失，请重新关联原文件')
+  url = URL.createObjectURL(blob)
+  const prog = sentenceProgress(s, s.materials.filter(x => x.folder === m.folder))
+  app.innerHTML = '<div class="round-progress"><small>已学会 ' + prog.learned + ' / ' + prog.total + ' 句 · ' + prog.percent + '%</small><progress aria-label="学习进度" max="' + (prog.total || 1) + '" value="' + prog.learned + '"></progress></div>' +
+    title(item.review ? '复习' : '听力理解') +
+    card('<small>' + esc(m.name) + ' · 第 ' + (i + 1) + ' / ' + m.cues.length + ' 句' + (item.review ? ' · 之前没听懂' : '') + ' · ' + Math.ceil(c.end - c.start) + ' 秒</small>' +
+      '<div class="frame"><video playsinline preload="auto"></video><div class="submask" hidden></div></div>' +
+      '<div class="player-tools">' + btn('play', '播放原声') + '<label><input id="mask" type="checkbox"> 遮挡硬字幕</label></div><div id="task"></div>') +
+    btn('end', '结束学习')
+  const mask = $('#mask')
+  mask.checked = s.mask ?? true
+  $('.submask').hidden = !mask.checked
+  mask.onchange = async () => {
+    const n = structuredClone(s)
+    n.mask = mask.checked
+    $('.submask').hidden = !mask.checked
+    try { await save(n) } catch (e) { msg(e.message) }
+  }
+  const v = $('video')
+  let stopTimer
+  v.onplaying = () => {
+    clearTimeout(stopTimer)
+    stopTimer = setTimeout(() => v.pause(), Math.max(0, c.end - v.currentTime) * 1000)
+  }
+  v.onpause = () => clearTimeout(stopTimer)
+  v.onwaiting = () => clearTimeout(stopTimer)
+  v.onloadedmetadata = () => { v.currentTime = c.start }
+  v.ontimeupdate = () => { if (v.currentTime >= c.end && !v.paused) v.pause() }
+  v.onerror = () => msg('视频无法播放，请检查编码或重新关联')
+  v.src = url
+  on('play', async () => { v.currentTime = c.start; await v.play() })
+  on('end', () => nav('日语'))
+  const task = $('#task')
+  const ask = () => {
+    task.innerHTML = '<p>能听懂这句话吗？</p><div class="peers">' + btn('yes', '听懂了', 'primary') + btn('no', '没听懂') + '</div>'
+    on('yes', () => shadow())
+    on('no', () => missed())
+  }
+  const missed = async () => {
+    const n = structuredClone(s)
+    if (!n.reviewQueue.includes(item.id)) n.reviewQueue.push(item.id)
+    await save(n)
+    v.pause(); v.currentTime = (c.start + c.end) / 2
+    mask.checked = false; $('.submask').hidden = true
+    task.innerHTML = '<h2>没听懂，多来几遍</h2><p lang="ja">' + esc(c.text) + '</p><p class="muted">' + esc(c.zh) + '</p><div class="peers">' + btn('replay', '再听一遍') + '</div>'
+    on('replay', () => { v.currentTime = c.start; ask(); return v.play() })
+  }
+  const shadow = () => {
+    task.innerHTML = '<h2>跟读一遍</h2><p lang="ja">' + esc(c.text) + '</p><p class="muted">' + esc(c.zh) + '</p><div class="peers">' + btn('shadowed', '已跟读一遍', 'primary') + btn('listen', '再听一遍') + '</div>'
+    on('shadowed', () => learned())
+    on('listen', () => { v.currentTime = c.start; return v.play() })
+  }
+  const learned = async () => {
+    if (seqBusy) return
+    seqBusy = true
+    try {
+      const n = structuredClone(s)
+      n.learned[item.id] = {time: Date.now()}
+      if (item.review) n.reviewQueue = n.reviewQueue.filter(id => id !== item.id)
+      n.events.push({time: Date.now(), id: item.id, text: c.text, mode: item.review ? '复习' : '句子学习', ok: true, learned: true,
+        lemmas: [...new Set(c.words.map(w => w.lemma))]})
+      await save(n)
+      msg(item.review ? '复习通过' : '已标记学会')
+      const next = nextStudyItem(s, s.materials.filter(x => x.folder === m.folder))
+      if (next) return showStudyItem(next)
+      const done = sentenceProgress(s, s.materials.filter(x => x.folder === m.folder))
+      app.innerHTML = title('训练') + card('<h2>全部学会啦</h2><p>已学会 ' + done.learned + ' / ' + done.total + ' 句 · ' + done.percent + '%</p>' + btn('home', '返回日语', 'primary'))
+      on('home', () => nav('日语'))
+    } finally {
+      seqBusy = false
+    }
+  }
+  ask()
 }
 
 function startRound() {
@@ -287,7 +666,7 @@ function settleRound(verification = '已跳过验证') {
     '</p><p>本轮新掌握 ' + gained + ' 个听力词汇，' + lost + ' 个需再验证。</p>' +
     '<div class="peers">' + btn('next-round', '继续下一轮', 'primary') + btn('home', '结束训练') + '</div>')
   on('next-round', startRound)
-  on('home', () => nav('首页'))
+  on('home', () => nav('日语'))
 }
 
 function offerVerification() {
@@ -517,7 +896,7 @@ function vocabulary() {
 function settings() {
   app.innerHTML = title('设置') + card('<label>每轮题数 <select id="round-size">' +
     roundSizes.map(size => '<option value="' + size + '"' + (size === roundSize(s) ? ' selected' : '') + '>' + size + ' 题</option>').join('') +
-    '</select></label>') + card('<h2>学习数据备份</h2><p>JSON 含字幕、索引、学习记录与词汇变化历史。视频请单独保留。清除网站数据会清空本机资料。</p>' + btn('export', '导出 JSON') + '<label>恢复学习备份<input type="file" id="restore" accept=".json"></label>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
+    '</select></label>') + card('<h2>学习数据备份</h2><div class="backup-actions">' + btn('import', '导入 JSON') + btn('export', '导出 JSON') + '</div><input type="file" id="restore" accept=".json" hidden>') + card('<h2>本机存储</h2><p id="space">正在读取…</p>');
   $('#round-size').onchange = async event => {
     const select = event.currentTarget
     select.disabled = true
@@ -546,6 +925,7 @@ function settings() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(u), 10000)
   });
+  on('import', () => $('#restore').click());
   $('#restore').onchange = async e => {
     try {
       const n = JSON.parse(await e.target.files[0].text());
@@ -556,12 +936,12 @@ function settings() {
       }
       if (!confirm('用此备份替换当前学习记录？')) return;
       await save(n);
-      nav('首页');
+      nav('日语');
       msg('学习备份已恢复')
     } catch (err) {
       msg(err.message)
     }
   }
 }
-nav('首页');
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => msg('离线缓存未启用，请检查 HTTPS'))
+nav('日语');
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => msg('离线缓存未启用，请检查 HTTPS'))
