@@ -159,6 +159,7 @@ document.addEventListener('touchend', e => {
 }, {passive: true})
 document.addEventListener('touchcancel', () => { swipeStart = null })
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && page !== '日语' && page !== '法语') goBack() })
+document.addEventListener('dblclick', e => e.preventDefault())
 
 function activeFolder() {
   return s.folders.find(f => f.id === s.activeFolder) || s.folders[0] || null
