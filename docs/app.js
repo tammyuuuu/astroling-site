@@ -14,7 +14,8 @@ import {
   studyItems,
   studySeries,
   improveWords,
-  wordMeaning
+  wordMeaning,
+  TEXT_FIXES
 } from './core.mjs'
 const $ = s => document.querySelector(s),
   app = $('#app'),
@@ -97,6 +98,12 @@ function migrateBook(book) {
   for (const m of book.materials) if (!m.folder) { m.folder = book.folders[0].id; changed = true }
   if (!book.folders.some(f => f.id === book.activeFolder)) { book.activeFolder = book.folders[0].id; changed = true }
   for (const m of book.materials) for (const c of m.cues) {
+    for (const [bad, good] of TEXT_FIXES) {
+      if (!c.text.includes(bad)) continue
+      c.text = c.text.split(bad).join(good)
+      if (bad.length === good.length) for (let k = 0; k < bad.length; k++) if (bad[k] !== good[k]) for (const w of c.words) if (w.form === bad[k]) { w.form = good[k]; w.lemma = good[k] }
+      changed = true
+    }
     const improved = improveWords(c.words)
     if (JSON.stringify(improved) !== JSON.stringify(c.words)) { c.words = improved; changed = true }
   }
@@ -613,7 +620,7 @@ async function showStudyItem(item) {
     v.pause(); v.currentTime = (c.start + c.end) / 2
     mask.checked = false; $('.submask').hidden = true
     const words = c.words
-    task.innerHTML = '<h2>选择没听懂的词</h2><div class="tokens" lang="ja">' + selectableSubtitle(c) + '</div><p id="defs"></p><details><summary>查看整句翻译</summary>' + esc(c.zh || '素材包未附译文。若影片带双语硬字幕，可重播查看画面中的中文。') + '</details>' + btn('savewords', '确认并继续', 'primary') + btn('sentence', '单词都认识，但整句没听懂')
+    task.innerHTML = '<h2>选择没听懂的词</h2><div class="tokens" lang="ja">' + selectableSubtitle(c) + '</div><p id="defs"></p>' + btn('savewords', '确认并继续', 'primary') + btn('sentence', '单词都认识，但整句没听懂')
     $('#savewords').disabled = true
     words.forEach((w, i) => on('w' + i, e => {
       if (selected.has(w.lemma)) selected.delete(w.lemma)
@@ -806,7 +813,7 @@ async function round(benchmark = false) {
     v.currentTime = (c.start + c.end) / 2;
     mask.checked = false;
     $('.submask').hidden = true;
-    task.innerHTML = '<h2>选择没听懂的词</h2><div class="tokens" lang="ja">' + selectableSubtitle(c) + '</div><p id="defs"></p><details><summary>查看整句翻译</summary>' + esc(c.zh || '素材包未附译文。若影片带双语硬字幕，可重播查看画面中的中文。') + '</details>' + btn('savewords', '确认并继续', 'primary') + btn('sentence', '单词都认识，但整句没听懂');
+    task.innerHTML = '<h2>选择没听懂的词</h2><div class="tokens" lang="ja">' + selectableSubtitle(c) + '</div><p id="defs"></p>' + btn('savewords', '确认并继续', 'primary') + btn('sentence', '单词都认识，但整句没听懂');
     $('#savewords').disabled = true
     c.words.forEach((w, i) => on('w' + i, e => {
       if (selected.has(w.lemma)) selected.delete(w.lemma);
